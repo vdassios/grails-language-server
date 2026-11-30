@@ -585,7 +585,7 @@ class ProtocolTest {
     String other = root.resolve("src/B.groovy").toUri().toString();
     server.getTextDocumentService().didOpen(new DidOpenTextDocumentParams(new TextDocumentItem(other, "groovy", 1, "class B {\n  int count(String what) { 1 }\n  def run() { count('x') }\n}\n")));
     SignatureHelp help = server.getTextDocumentService().signatureHelp(new SignatureHelpParams(new TextDocumentIdentifier(other), new Position(2, 21))).get(30, TimeUnit.SECONDS);
-    assertEquals("public int count(String what)", help.getSignatures().get(0).getLabel());
+    assertEquals("int count(String what)", help.getSignatures().get(0).getLabel());
     assertEquals(0, help.getActiveParameter());
 
     String nested = root.resolve("src/C.groovy").toUri().toString();

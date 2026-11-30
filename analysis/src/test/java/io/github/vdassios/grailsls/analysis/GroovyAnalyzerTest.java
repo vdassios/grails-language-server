@@ -808,7 +808,7 @@ class GroovyAnalyzerTest {
         + "  int count(String what) { 1 }\n  def run() { count('x') }\n}\n");
     String hover = analyzer.hover(path, 7, 15);
     assertNotNull(hover);
-    assertTrue(hover.startsWith("```groovy\npublic int count(String what)\n```"), hover);
+    assertTrue(hover.startsWith("```groovy\nint count(String what)\n```"), hover);
     // Groovy 3 and later attach the comment to the node; on 2.5 it is read from the document's text. Either way a line
     // with an inline tag stays, and the block tags go.
     assertTrue(hover.endsWith("---\n\nCounts things.\nEach `what` once, see `run`."), hover);
@@ -1007,7 +1007,7 @@ class GroovyAnalyzerTest {
         + "  def run() { show(view: 'x') }\n}\n");
     String hover = analyzer.hover(path, 4, 15);
     assertNotNull(hover);
-    assertEquals("public void show(Map options)", hover.split("\n")[1]);
+    assertEquals("void show(Map options)", hover.split("\n")[1]);
   }
 
   /** Signatures keep their types' arguments, wildcards and bounds: declared, read from a class file, and inferred. */
@@ -1024,7 +1024,7 @@ class GroovyAnalyzerTest {
     assertEquals("class Box<T extends Number> extends ArrayList<T>", signature.apply(new int[] { 0, 7 }));
     assertEquals("static List<Map<String, Integer>> rows(List<? extends Number> index, Map<String, ? super Integer> sink)",
         signature.apply(new int[] { 1, 37 }));
-    assertEquals("public T first(List<T> items)", signature.apply(new int[] { 5, 5 }));
+    assertEquals("T first(List<T> items)", signature.apply(new int[] { 5, 5 }));
     assertEquals("List<String> names", signature.apply(new int[] { 4, 19 }));
     assertEquals("public static final <T> List<T> emptyList()", signature.apply(new int[] { 6, 18 }));
     assertEquals("List<Integer> sizes", signature.apply(new int[] { 12, 9 }), "the type the checker infers");
@@ -1045,15 +1045,15 @@ class GroovyAnalyzerTest {
         + "    map.entrySet().first()\n  }\n}\n";
     assertEquals(List.of(), errors(compile(path, text)));
     Function<int[], String> signature = at -> analyzer.hover(path, at[0], at[1]).split("\n")[1];
-    assertEquals("public Map.Entry<String, Integer> first(Map<String, Integer> map)", signature.apply(new int[] { 8, 30 }));
+    assertEquals("Map.Entry<String, Integer> first(Map<String, Integer> map)", signature.apply(new int[] { 8, 30 }));
     assertEquals("A.Outer.In<Integer> deep", signature.apply(new int[] { 9, 23 }));
-    assertEquals("public A.Outer.In<T> self(Map.Entry<String, T> entry)", signature.apply(new int[] { 10, 10 }));
+    assertEquals("A.Outer.In<T> self(Map.Entry<String, T> entry)", signature.apply(new int[] { 10, 10 }));
     assertEquals("class A.Outer.In<T>", analyzer.hover(path, 4, 18).split("\n")[2], "the class, after its package");
     assertEquals("AbstractMap.SimpleEntry<String, Integer> simple", signature.apply(new int[] { 11, 9 }));
     assertEquals("A$1 anon", signature.apply(new int[] { 12, 9 }));
     SignatureHelp help = analyzer.signatureHelp(new CompileRequest(path, text, lookup, () -> false), 11, 62);
     List<String> labels = help.signatures.stream().map(s -> s.label).collect(Collectors.toList());
-    assertTrue(labels.stream().anyMatch(label -> label.startsWith("java.util.AbstractMap.SimpleEntry(Map.Entry<?, ?> ")), labels.toString());
+    assertTrue(labels.stream().anyMatch(label -> label.startsWith("public java.util.AbstractMap.SimpleEntry(Map.Entry<?, ?> ")), labels.toString());
     CompletionList list = complete(path, text, 13, 8);
     Completion entrySet = list.items.stream().filter(c -> c.label.equals("entrySet")).findFirst().orElseThrow();
     assertEquals("public Set<Map.Entry<K, V>> entrySet()", analyzer.resolveCompletion(path, entrySet.id).detail);
@@ -1092,6 +1092,60 @@ class GroovyAnalyzerTest {
   }
 
   /**
+   * A label shows the visibility its declaration writes. A Groovy declaration that writes none shows none, though Groovy
+   * makes it public: a method with only its return type, as one with {@code static}, and a constructor. One that writes
+   * {@code public} after an annotation or another modifier shows it. A class file's declaration shows its own visibility.
+   */
+  @Test
+  void aLabelShowsTheVisibilityItsDeclarationWrites() {
+    String path = tmp.resolve("A.groovy").toString();
+    // each key is a text on one line, with ^ before the character hovered
+    Map<String, String> expected = new java.util.LinkedHashMap<>();
+    expected.put("a.^n(", "int n(int x)");
+    expected.put("a.^v(", "void v()");
+    expected.put("i.^im(", "int im()");
+    expected.put("a.^pn(", "public int pn()");
+    expected.put("a.^ml(", "public int ml()");
+    expected.put("a.^pr(", "protected int pr()");
+    expected.put("a.^an(", "public int an()");
+    expected.put("a.^sp(", "public static int sp()");
+    expected.put("a.^toString(", "public String toString()");
+    expected.put("A.^m(", "static int m(int x)");
+    expected.put("A.^ps(", "public static int ps()");
+    expected.put("a.^pf", "public int pf");
+    expected.put("new ^A()", "A()");
+    expected.put("new ^A(1)", "protected A(int a)");
+    expected.put("new ^A('s')", "public A(String s)");
+    expected.put("new ^A(1L)", "private A(long a)");
+    expected.put("class ^A ", "class A");
+    expected.put("class ^P ", "private class A.P");
+    expected.put("'x'.^trim(", "public String trim()");
+    for (String mode : List.of("// dynamic", "@groovy.transform.CompileStatic")) {
+      String text = mode + "\nclass A {\n  int n(int x) { x }\n  void v() {}\n  public int pn() { 1 }\n  public\n  int ml() { 1 }\n"
+          + "  protected int pr() { 1 }\n  @Deprecated\n  public int an() { 1 }\n  static public int sp() { 1 }\n"
+          + "  @Override public String toString() { '' }\n  static int m(int x) { x }\n  public static int ps() { 1 }\n  public int pf\n"
+          + "  A() {}\n  protected A(int a) {}\n  public A(String s) {}\n  private A(long a) {}\n  def own() { new A(1L) }\n"
+          + "  private static class P {}\n}\ninterface I {\n  int im()\n}\n" + mode + "\nclass B {\n  def run(A a, I i) {\n"
+          + "    a.n(1)\n    a.v()\n    i.im()\n    a.pn()\n    a.ml()\n    a.pr()\n    a.an()\n    a.sp()\n    a.toString()\n"
+          + "    A.m(1)\n    A.ps()\n    a.pf\n"
+          + "    new A()\n    new A(1)\n    new A('s')\n    'x'.trim()\n    new StringBuilder('x')\n  }\n}\n";
+      assertEquals(List.of(), errors(compile(path, text)), mode);
+      List<String> lines = List.of(text.split("\n"));
+      Map<String, String> found = new java.util.LinkedHashMap<>();
+      for (String key : expected.keySet()) {
+        String needle = key.replace("^", "");
+        String at = lines.stream().filter(l -> l.contains(needle)).findFirst().orElseThrow();
+        String hover = analyzer.hover(path, lines.indexOf(at), at.indexOf(needle) + key.indexOf('^'));
+        found.put(key, hover == null ? null : hover.split("\n")[1]);
+      }
+      assertEquals(expected, found, mode);
+      int line = lines.indexOf("    new StringBuilder('x')");
+      SignatureHelp help = analyzer.signatureHelp(new CompileRequest(path, text, lookup, () -> false), line, 22);
+      assertTrue(labels(help).stream().anyMatch(label -> label.startsWith("public java.lang.StringBuilder(String ")), mode + ": " + labels(help));
+    }
+  }
+
+  /**
    * From Groovy 4, static compilation makes a property read through a class or another object a call to its getter,
    * and a write a call to its setter. The class compiled from source has neither yet: the type checker makes one, with
    * no position. Hover and definition show the property, as in dynamic code and on Groovy 2.5 and 3. A getter the
@@ -1125,7 +1179,7 @@ class GroovyAnalyzerTest {
     expected.put("a.flag", "boolean flag @3");
     // Groovy 2.5 and 3 keep the property read, so it shows the property
     expected.put("a.label, with a declared getter", groovy.lang.GroovySystem.getVersion().matches("[23]\\..*") ? "String label @4"
-        : "public String getLabel() @5");
+        : "String getLabel() @5");
     expected.put("A.COUNT = 2", "static int COUNT @1");
     expected.put("a.plain = 3", "int plain @2");
     assertEquals(expected, found);
@@ -1267,16 +1321,16 @@ class GroovyAnalyzerTest {
     String own = "  def own(A o) { [this.priv, o.priv, this.pub, priv] }";
     String run = "    [a.only, A.STAT, a.priv, a.pub, s.bytes, s.class.simpleName, m.empty]";
     Map<String, String> expected = new java.util.LinkedHashMap<>();
-    expected.put("a.only", "public String getOnly() @6");
+    expected.put("a.only", "String getOnly() @6");
     expected.put("A.STAT", "static String getSTAT() @7");
-    expected.put("a.priv", "public String getPriv() @3");
-    expected.put("a.pub", "public String getPub() @5");
+    expected.put("a.priv", "String getPriv() @3");
+    expected.put("a.pub", "String getPub() @5");
     expected.put("s.bytes", "public byte[] getBytes()");
     expected.put("s.class", "public final Class<?> getClass()");
     expected.put("class.simpleName", "public String getSimpleName()");
     expected.put("m.empty", null);
     expected.put("this.priv", "private String priv @2");
-    expected.put("o.priv", "public String getPriv() @3");
+    expected.put("o.priv", "String getPriv() @3");
     expected.put("this.pub", "public String pub @4");
     expected.put(", priv", "private String priv @2");
     for (String mode : List.of("// dynamic", "@groovy.transform.CompileStatic")) {
@@ -1317,8 +1371,8 @@ class GroovyAnalyzerTest {
     Map<String, String> expected = new java.util.LinkedHashMap<>();
     expected.put("l*.plain", "int plain @2");
     expected.put("l*.own", "String own @3");
-    expected.put("l*.only", "public String getOnly() @5");
-    expected.put("l*.pub", "public String getPub() @7");
+    expected.put("l*.only", "String getOnly() @5");
+    expected.put("l*.pub", "String getPub() @7");
     expected.put("arr*.plain", "int plain @2");
     expected.put("ss*.bytes", "public byte[] getBytes()");
     expected.put("ss*.empty", "public boolean isEmpty()");
@@ -1374,8 +1428,8 @@ class GroovyAnalyzerTest {
     expected.put("A.getCOUNT", "public static int getCOUNT() @2");
     expected.put("s.getPlain", "public int getPlain() @3");
     expected.put("a.getURL", "public String getURL() @6");
-    expected.put("a.getOwn", "public String getOwn() @8");
-    expected.put("a.opt", "public int opt(int x) @9");
+    expected.put("a.getOwn", "String getOwn() @8");
+    expected.put("a.opt", "int opt(int x) @9");
     expected.put("getLabel", "public String getLabel() @5");
     expected.put("trim", "public String trim()");
     expected.put("[getPlain", "public int getPlain() @3");
@@ -1417,7 +1471,7 @@ class GroovyAnalyzerTest {
     compile(path, "class A {\n  int count() { 1 }\n  def run() { this.count() }\n}\nenum Kind { ONE }\n");
     String hover = analyzer.hover(path, 2, 20);
     assertNotNull(hover);
-    assertEquals("public int count()", hover.split("\n")[1]);
+    assertEquals("int count()", hover.split("\n")[1]);
     Location definition = analyzer.definition(path, 2, 20);
     assertNotNull(definition);
     assertEquals(1, definition.range.startLine);
@@ -1987,10 +2041,10 @@ class GroovyAnalyzerTest {
     assertEquals(Completion.Kind.METHOD, count.kind);
     assertNull(count.detail, "left to resolve");
     CompletionDetail detail = analyzer.resolveCompletion(path, count.id);
-    assertEquals("public int count(String what)", detail.detail);
+    assertEquals("int count(String what)", detail.detail);
     assertEquals("Counts things.", detail.documentation);
     compile(path, text);
-    assertEquals("public int count(String what)", analyzer.resolveCompletion(path, count.id).detail, "a compile of the same text");
+    assertEquals("int count(String what)", analyzer.resolveCompletion(path, count.id).detail, "a compile of the same text");
     compile(path, text.replace("cou\n", "coun\n"));
     assertNull(analyzer.resolveCompletion(path, count.id));
   }
@@ -2632,7 +2686,7 @@ class GroovyAnalyzerTest {
       assertFalse(labels(compareTo).contains("public int compareTo(Object arg0)"), where + ": no bridge: " + labels(compareTo));
       assertEquals("public int compareTo(Integer arg0)", compareTo.signatures.get(compareTo.activeSignature).label, where);
       SignatureHelp overridden = analyzer.signatureHelp(new CompileRequest(other, text, lookup, () -> false), line + 4, 8);
-      assertEquals(List.of("public int n(int x)"), labels(overridden), where + ": s.n( once");
+      assertEquals(List.of("int n(int x)"), labels(overridden), where + ": s.n( once");
       SignatureHelp i = analyzer.signatureHelp(new CompileRequest(other, text, lookup, () -> false), line + 5, 13);
       assertEquals(mode.isEmpty() ? "static String i(Integer x)" : "static String i(int x)", i.signatures.get(i.activeSignature).label, where + ": Other.i(3)");
 
@@ -2742,7 +2796,7 @@ class GroovyAnalyzerTest {
     compile(path, text);
     SignatureHelp help = analyzer.signatureHelp(new CompileRequest(path, text, lookup, () -> false), 4, 9);
     assertNotNull(help);
-    assertEquals("[public void show(Map options), public void show(String text, int times)]", help.signatures.toString());
+    assertEquals("[void show(Map options), void show(String text, int times)]", help.signatures.toString());
     assertEquals(List.of("String text", "int times"), help.signatures.get(1).parameters);
     assertEquals(0, help.activeParameter);
   }

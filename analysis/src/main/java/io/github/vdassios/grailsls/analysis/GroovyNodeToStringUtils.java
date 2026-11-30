@@ -21,6 +21,7 @@ package io.github.vdassios.grailsls.analysis;
 
 import java.lang.reflect.Modifier;
 import java.util.List;
+import java.util.Set;
 
 import org.codehaus.groovy.ast.ASTNode;
 import org.codehaus.groovy.ast.ClassNode;
@@ -28,6 +29,7 @@ import org.codehaus.groovy.ast.ConstructorNode;
 import org.codehaus.groovy.ast.FieldNode;
 import org.codehaus.groovy.ast.GenericsType;
 import org.codehaus.groovy.ast.MethodNode;
+import org.codehaus.groovy.ast.ModuleNode;
 import org.codehaus.groovy.ast.Parameter;
 import org.codehaus.groovy.ast.PropertyNode;
 import org.codehaus.groovy.ast.Variable;
@@ -35,6 +37,9 @@ import org.codehaus.groovy.transform.stc.ExtensionMethodNode;
 
 public class GroovyNodeToStringUtils {
 	private static final String JAVA_OBJECT = "java.lang.Object";
+	/** The words a method declaration can start with, before its return type. */
+	private static final Set<String> MODIFIERS = Set.of("public", "protected", "private", "static", "final", "abstract",
+			"synchronized", "native", "strictfp", "default", "def");
 
 	public static String classToString(ClassNode classNode, ASTNodeVisitor ast) {
 		StringBuilder builder = new StringBuilder();
@@ -44,9 +49,8 @@ public class GroovyNodeToStringUtils {
 			builder.append(packageName);
 			builder.append("\n");
 		}
-		if (!classNode.isSyntheticPublic()) {
-			builder.append("public ");
-		}
+		// Groovy marks a class that writes no visibility synthetic public
+		appendVisibility(builder, classNode.getModifiers(), !classNode.isSyntheticPublic());
 		if (classNode.isAbstract()) {
 			builder.append("abstract ");
 		}
@@ -80,6 +84,7 @@ public class GroovyNodeToStringUtils {
 
 	private static String constructorToString(ConstructorNode constructorNode, ASTNodeVisitor ast, List<String> names) {
 		StringBuilder builder = new StringBuilder();
+		appendVisibility(builder, constructorNode.getModifiers(), writesPublic(constructorNode));
 		builder.append(sourceName(constructorNode.getDeclaringClass().getName()));
 		builder.append("(");
 		builder.append(parametersToString(constructorNode.getParameters(), ast, names));
@@ -100,15 +105,7 @@ public class GroovyNodeToStringUtils {
 			return constructorToString((ConstructorNode) methodNode, ast, names);
 		}
 		StringBuilder builder = new StringBuilder();
-		if (methodNode.isPublic()) {
-			if (!methodNode.isSyntheticPublic()) {
-				builder.append("public ");
-			}
-		} else if (methodNode.isProtected()) {
-			builder.append("protected ");
-		} else if (methodNode.isPrivate()) {
-			builder.append("private ");
-		}
+		appendVisibility(builder, methodNode.getModifiers(), writesPublic(methodNode));
 
 		// a Groovy extension method is static in its class, and called on an instance unless it is a static extension
 		if (methodNode.isStatic() && !(methodNode instanceof ExtensionMethodNode && !((ExtensionMethodNode) methodNode).isStaticExtension())) {
@@ -166,13 +163,7 @@ public class GroovyNodeToStringUtils {
 			int modifiers = variable.getModifiers();
 			// a property is public and its field private, but source writes neither
 			if (variable instanceof FieldNode) {
-				if (Modifier.isPublic(modifiers)) {
-					builder.append("public ");
-				} else if (Modifier.isProtected(modifiers)) {
-					builder.append("protected ");
-				} else if (Modifier.isPrivate(modifiers)) {
-					builder.append("private ");
-				}
+				appendVisibility(builder, modifiers, true);
 			}
 			if (Modifier.isStatic(modifiers)) {
 				builder.append("static ");
@@ -191,6 +182,52 @@ public class GroovyNodeToStringUtils {
 		builder.append(" ");
 		builder.append(name);
 		return builder.toString();
+	}
+
+	/**
+	 * Appends the visibility a label shows: {@code public} only when its declaration writes it, as {@code writesPublic}
+	 * says, and {@code protected} or {@code private}. A package-private declaration shows none.
+	 */
+	private static void appendVisibility(StringBuilder builder, int modifiers, boolean writesPublic) {
+		if (Modifier.isPublic(modifiers)) {
+			if (writesPublic) {
+				builder.append("public ");
+			}
+		} else if (Modifier.isProtected(modifiers)) {
+			builder.append("protected ");
+		} else if (Modifier.isPrivate(modifiers)) {
+			builder.append("private ");
+		}
+	}
+
+	/**
+	 * Whether a public method or constructor writes {@code public}. Groovy makes one that writes no visibility public,
+	 * and marks it synthetic public, unless it writes only its return type ({@code int n()}). So one not marked writes
+	 * {@code public} unless its declaration starts with its return type, not an annotation or a modifier. A class
+	 * file's method, and one a transform or the type checker made (no position), is public as compiled.
+	 */
+	private static boolean writesPublic(MethodNode method) {
+		if (method.isSyntheticPublic()) {
+			return false;
+		}
+		ClassNode owner = method.getDeclaringClass();
+		ModuleNode module = owner == null ? null : owner.getModule();
+		if (method instanceof ConstructorNode || method.getLineNumber() < 1 || module == null) {
+			return true;
+		}
+		String text = StringReaderSourceWithURI.text(module.getContext());
+		if (text == null) {
+			return true;
+		}
+		int start = new Lines(text).offset(method.getLineNumber() - 1, method.getColumnNumber() - 1);
+		if (text.startsWith("@", start)) {
+			return true;
+		}
+		int end = start;
+		while (end < text.length() && Character.isJavaIdentifierPart(text.charAt(end))) {
+			end++;
+		}
+		return MODIFIERS.contains(text.substring(start, end));
 	}
 
 	/** The property a field holds, or null for a field you declared (or one read from a class file). */
