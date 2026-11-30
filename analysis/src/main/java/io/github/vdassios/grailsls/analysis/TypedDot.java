@@ -98,11 +98,13 @@ final class TypedDot {
     ASTNode node = ast.getNodeAtLineAndColumn(uri, line, column);
     ASTNode parent = node == null ? null : ast.getParent(node);
     // as Completions.at reads the access
-    return node instanceof PropertyExpression ? ((PropertyExpression) node).getObjectExpression()
+    Expression receiver = node instanceof PropertyExpression ? ((PropertyExpression) node).getObjectExpression()
         : parent instanceof PropertyExpression ? ((PropertyExpression) parent).getObjectExpression()
         : node instanceof MethodCallExpression ? ((MethodCallExpression) node).getObjectExpression()
         : node instanceof ConstructorCallExpression ? null
         : parent instanceof MethodCallExpression ? ((MethodCallExpression) parent).getObjectExpression() : null;
+    // a spread access, l*.: the members are an element's, and the earlier compile holds only the list
+    return GroovyASTUtils.spreads(receiver, node) || GroovyASTUtils.spreads(receiver, parent) ? null : receiver;
   }
 
   /**

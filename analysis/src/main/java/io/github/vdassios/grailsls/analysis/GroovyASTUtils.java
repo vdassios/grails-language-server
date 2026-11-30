@@ -215,7 +215,8 @@ public class GroovyASTUtils {
     /**
      * The member a property read reaches, or null, as Groovy reads it at run time, in dynamic code and in static code
      * that keeps the read: a property (a class file's too), else a getter, else a field. A read through {@code this} of
-     * a field its own class declares reads the field, and a Map reads a key.
+     * a field its own class declares reads the field, and a Map reads a key. A spread read, {@code l*.name}, reads each
+     * element's ({@link #getTypeOfReceiver}).
      */
     private static ASTNode readMember(PropertyExpression expression, ASTNodeVisitor astVisitor) {
         PropertyNode property = getPropertyFromExpression(expression, astVisitor);
@@ -247,10 +248,6 @@ public class GroovyASTUtils {
         }
         if ("class".equals(name)) {
             return classGetter(expression, astVisitor);
-        }
-        // a spread read, list*.name, calls the getter of each element, not of the list
-        if (expression.isSpreadSafe()) {
-            return null;
         }
         ClassNode receiver = getTypeOfReceiver(expression.getObjectExpression(), expression, astVisitor);
         if (receiver == null || isMap(receiver)) {
@@ -525,7 +522,27 @@ public class GroovyASTUtils {
         }
         // a primitive, x in int x; x.intValue(), has the methods of its boxed type, as Groovy calls them; void has none
         ClassNode type = getTypeOfNode(receiver, astVisitor);
+        // a spread read or call, l*.name: each element's, of a list or an array (unknown for a list with no type argument)
+        if (type != null && spreads(receiver, expression)) {
+            type = elementType(type);
+        }
         return type != null && ClassHelper.isPrimitiveType(type) && !ClassHelper.VOID_TYPE.equals(type) ? ClassHelper.getWrapper(type) : type;
+    }
+
+    /**
+     * Whether an access is a spread read or call on a receiver, {@code receiver*.name}: Groovy reads or calls it on each
+     * element, and makes a list of the results.
+     */
+    static boolean spreads(Expression receiver, ASTNode access) {
+        return access instanceof PropertyExpression ? ((PropertyExpression) access).isSpreadSafe() && ((PropertyExpression) access).getObjectExpression() == receiver
+                : access instanceof MethodCallExpression && ((MethodCallExpression) access).isSpreadSafe() && ((MethodCallExpression) access).getObjectExpression() == receiver;
+    }
+
+    /** The type of a spread read or call ({@link #spreads}) whose elements each give a type: a list of it. */
+    private static ClassNode listOf(ClassNode type) {
+        ClassNode list = ClassHelper.LIST_TYPE.getPlainNodeReference();
+        list.setGenericsTypes(new GenericsType[] { new GenericsType(ClassHelper.getWrapper(type)) });
+        return list;
     }
 
     public static ClassNode getTypeOfNode(ASTNode node, ASTNodeVisitor astVisitor) {
@@ -549,17 +566,14 @@ public class GroovyASTUtils {
             return expression.getType();
         } else if (node instanceof MethodCallExpression || node instanceof StaticMethodCallExpression) {
             MethodNode methodNode = GroovyASTUtils.getMethodFromCallExpression((MethodCall) node, astVisitor);
-            if (methodNode != null) {
-                return methodNode.getReturnType();
-            }
-            return ((Expression) node).getType();
+            ClassNode type = methodNode != null ? methodNode.getReturnType() : ((Expression) node).getType();
+            return node instanceof MethodCallExpression && ((MethodCallExpression) node).isSpreadSafe() ? listOf(type) : type;
         } else if (node instanceof PropertyExpression) {
             PropertyExpression expression = (PropertyExpression) node;
             ASTNode member = readMember(expression, astVisitor);
-            if (member instanceof MethodNode) {
-                return ((MethodNode) member).getReturnType();
-            }
-            return member != null ? getTypeOfNode(member, astVisitor) : expression.getType();
+            ClassNode type = member instanceof MethodNode ? ((MethodNode) member).getReturnType()
+                    : member != null ? getTypeOfNode(member, astVisitor) : expression.getType();
+            return expression.isSpreadSafe() && type != null ? listOf(type) : type;
         } else if (node instanceof Variable) {
             Variable var = (Variable) node;
             if (var.getName().equals("this")) {

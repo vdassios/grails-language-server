@@ -1275,10 +1275,60 @@ class GroovyAnalyzerTest {
     // the type of x.class is Class, so completion after it offers Class's members
     String text = "class C {\n  def run(String s) {\n    s.class.\n  }\n}\n";
     assertTrue(labels(complete(path, text, 2, 12)).contains("simpleName"), labels(complete(path, text, 2, 12)).toString());
+  }
 
-    // a spread read calls each element's getter, not the list's isEmpty()
-    compile(path, "class D {\n  def run(List<String> l) {\n    l*.empty\n  }\n}\n");
-    assertNull(analyzer.hover(path, 2, 9));
+  /**
+   * A spread read, {@code l*.plain}, reads the property of each element of a list or an array, as a read through the
+   * element would: its property, getter, or field ({@link #aPropertyReadThroughAGetterShowsTheGetter}). A spread call
+   * calls each element's method. Either gives a list of what each element gives, and completion after {@code l*.}
+   * offers the element's members. Static code keeps the spread read on every version.
+   */
+  @Test
+  void aSpreadReadReachesEachElementsMember() {
+    String path = tmp.resolve("A.groovy").toString();
+    String run = "    [l*.plain, l*.own, l*.only, l*.pub, arr*.plain, ss*.bytes, ss*.empty, l*.class, ss*.trim(), l*.own.size()]";
+    String write = "    l*.plain";
+    Map<String, String> expected = new java.util.LinkedHashMap<>();
+    expected.put("l*.plain", "int plain @2");
+    expected.put("l*.own", "String own @3");
+    expected.put("l*.only", "public String getOnly() @5");
+    expected.put("l*.pub", "public String getPub() @7");
+    expected.put("arr*.plain", "int plain @2");
+    expected.put("ss*.bytes", "public byte[] getBytes()");
+    expected.put("ss*.empty", "public boolean isEmpty()");
+    expected.put("l*.class", "public final Class<?> getClass()");
+    expected.put("ss*.trim", "public String trim()");
+    expected.put("size", "public int size()");
+    expected.put(write, "int plain @2");
+    for (String mode : List.of("// dynamic", "@groovy.transform.CompileStatic")) {
+      String text = mode + "\nclass A {\n  int plain\n  String own\n  String getOwn() { own }\n  String getOnly() { 'o' }\n"
+          + "  public String pub = 'q'\n  String getPub() { pub }\n}\n" + mode + "\nclass B {\n  def run(List<A> l, A[] arr, List<String> ss) {\n"
+          + run + "\n" + write + " = 3\n  }\n}\n";
+      assertEquals(List.of(), errors(compile(path, text)), mode);
+      Map<String, String> found = new java.util.LinkedHashMap<>();
+      for (String needle : expected.keySet()) {
+        String written = run.contains(needle) ? run : write;
+        int line = written == run ? 12 : 13;
+        int column = written.indexOf(needle) + needle.length() - 1;
+        String hover = analyzer.hover(path, line, column);
+        Location definition = analyzer.definition(path, line, column);
+        String shown = hover == null ? null
+            : java.util.Arrays.stream(hover.split("\n")).skip(1).filter(l -> !l.startsWith("package ")).findFirst().orElse(null);
+        boolean inFile = definition != null && definition.path.endsWith("A.groovy");
+        found.put(needle, shown == null ? null : inFile ? shown + " @" + definition.range.startLine : shown);
+      }
+      assertEquals(expected, found, mode);
+    }
+
+    // completion offers the element's members: after a prefix, after a dot typed after the list, and after the read
+    String template = "class C {\n  int plain\n  String own\n  def run(List<C> l) {\n    %s\n  }\n}\n";
+    List<String> prefixed = labels(complete(path, String.format(template, "l*.pl"), 4, 9));
+    assertTrue(prefixed.contains("plain"), prefixed.toString());
+    Answer typedDot = afterTypedDot(path, String.format(template, "l"), String.format(template, "l*."), 4);
+    assertTrue(typedDot.labels.containsAll(List.of("plain", "own")) && !typedDot.labels.contains("subList"), typedDot.labels.toString());
+    assertEquals(fromACopy(path, String.format(template, "l*."), 4), typedDot.labels);
+    List<String> ofList = labels(complete(path, String.format(template, "l*.own."), 4, 11));
+    assertTrue(ofList.contains("subList") && !ofList.contains("trim"), ofList.toString());
   }
 
   /**
