@@ -439,7 +439,9 @@ public final class Completions {
     if (receiver instanceof ClassExpression && type != null) {
       fromClass(type, prefix);
     } else if (type != null) {
-      boolean implicitThis = expression instanceof MethodCallExpression && ((MethodCallExpression) expression).isImplicitThis();
+      // a call without a receiver (findBy| in a domain class), not a call that is the receiver (book().| after a typed dot)
+      boolean implicitThis = expression instanceof MethodCallExpression && ((MethodCallExpression) expression).isImplicitThis()
+          && ((MethodCallExpression) expression).getObjectExpression() == receiver;
       if (implicitThis && Gorm.isDomain(type)) {
         finders(type, prefix);
       }

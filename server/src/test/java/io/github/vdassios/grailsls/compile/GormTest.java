@@ -251,6 +251,28 @@ abstract class GormTest {
   }
 
   /**
+   * GORM answers a finder through the class only ({@code GormEntity.staticMethodMissing}; there is no instance
+   * {@code methodMissing}, and {@code @GrailsCompileStatic} accepts one on a {@code Class} receiver only), so an
+   * instance gets none: not after a dot just typed, which is answered from the last compile that parsed, nor with a
+   * name typed after it. The class still gets them after a dot just typed.
+   */
+  @Test
+  void findersCompleteOnlyAfterTheClass() throws Exception {
+    try (Workspace workspace = workspace()) {
+      String book = "    " + app().domain + " book() { null }\n";
+      for (String typed : List.of("book().", "book().fi", "book().co", "book().findBy", "D.")) {
+        String receiver = typed.substring(0, typed.indexOf('.'));
+        // an earlier text that parses, with the receiver
+        compile(workspace, service(), serviceWith(receiver + ".toString()").replace("class QueryService {\n", "class QueryService {\n" + book));
+        String text = serviceWith(typed).replace("class QueryService {\n", "class QueryService {\n" + book);
+        List<String> offered = labels(workspace, service(), text, typed);
+        assertEquals(typed.startsWith("D"), offered.stream().anyMatch(label -> label.matches("(findAll|find|count|findOrCreate|findOrSave)By.*")), typed + " " + offered);
+        assertTrue(typed.endsWith("findBy") || !offered.isEmpty(), typed + " offers the receiver's members");
+      }
+    }
+  }
+
+  /**
    * GORM's static methods on a domain class name, which come from the {@code GormEntity} trait, have hover, definition,
    * and signature help: a class name reaches only static methods, and these are. The active one takes the arguments written.
    */
