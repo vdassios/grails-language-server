@@ -1109,7 +1109,7 @@ class GroovyAnalyzerTest {
    * A class file keeps no property: Groovy compiles one to a private field and accessors it marks {@code @Generated}.
    * Hover, definition, and completion show it as the property, in dynamic and static code, as one from source. A getter
    * the class declares stays that getter where static code calls it (Groovy 4 and later), and a private field with
-   * accessors the class declares stays a field.
+   * accessors the class declares shows its getter, which Groovy calls.
    */
   @Test
   void aPropertyFromAClassFileShowsAsTheProperty() throws Exception {
@@ -1161,7 +1161,8 @@ class GroovyAnalyzerTest {
           expected.put("a.flag", "boolean flag @7");
           // static code on Groovy 4 and later calls the getter, as for a class from source
           expected.put("a.label, with a declared getter", calls ? "public String getLabel() @9" : "String label @8");
-          expected.put("a.bare, a field with a declared getter", calls ? "public String getBare() @11" : "private String bare @10");
+          // a private field is read through the getter the class declares, in dynamic and static code
+          expected.put("a.bare, a field with a declared getter", "public String getBare() @11");
           expected.put("Props.COUNT = 2", "static int COUNT @4");
           expected.put("a.plain = 3", "int plain @6");
           expected.put("a.getPlain(), the getter called", "public int getPlain() @6");
@@ -1227,6 +1228,57 @@ class GroovyAnalyzerTest {
       }
       assertEquals(expected, found, mode);
     }
+  }
+
+  /**
+   * Groovy reads a property through its getter when the class has no property of that name: a getter with no field, a
+   * JDK getter ({@code s.bytes}), and a field with a getter, public or private. Only a read through {@code this} in the
+   * field's own class reads the field. A Map reads a key. Static code calls the same members, on every version.
+   */
+  @Test
+  void aPropertyReadThroughAGetterShowsTheGetter() {
+    String path = tmp.resolve("A.groovy").toString();
+    String own = "  def own(A o) { [this.priv, o.priv, this.pub, priv] }";
+    String run = "    [a.only, A.STAT, a.priv, a.pub, s.bytes, s.class.simpleName, m.empty]";
+    Map<String, String> expected = new java.util.LinkedHashMap<>();
+    expected.put("a.only", "public String getOnly() @6");
+    expected.put("A.STAT", "static String getSTAT() @7");
+    expected.put("a.priv", "public String getPriv() @3");
+    expected.put("a.pub", "public String getPub() @5");
+    expected.put("s.bytes", "public byte[] getBytes()");
+    expected.put("s.class", "public final Class<?> getClass()");
+    expected.put("class.simpleName", "public String getSimpleName()");
+    expected.put("m.empty", null);
+    expected.put("this.priv", "private String priv @2");
+    expected.put("o.priv", "public String getPriv() @3");
+    expected.put("this.pub", "public String pub @4");
+    expected.put(", priv", "private String priv @2");
+    for (String mode : List.of("// dynamic", "@groovy.transform.CompileStatic")) {
+      String text = mode + "\nclass A {\n  private String priv = 'p'\n  String getPriv() { priv }\n  public String pub = 'q'\n"
+          + "  String getPub() { pub }\n  String getOnly() { 'o' }\n  static String getSTAT() { 's' }\n" + own + "\n}\n"
+          + mode + "\nclass B {\n  def run(A a, String s, Map m) {\n" + run + "\n  }\n}\n";
+      assertEquals(List.of(), errors(compile(path, text)), mode);
+      Map<String, String> found = new java.util.LinkedHashMap<>();
+      for (String needle : expected.keySet()) {
+        int line = run.contains(needle) ? 13 : 8;
+        int column = (line == 13 ? run : own).indexOf(needle) + needle.length() - 1;
+        String hover = analyzer.hover(path, line, column);
+        Location definition = analyzer.definition(path, line, column);
+        String shown = hover == null ? null
+            : java.util.Arrays.stream(hover.split("\n")).skip(1).filter(l -> !l.startsWith("package ")).findFirst().orElse(null);
+        boolean inFile = definition != null && definition.path.endsWith("A.groovy");
+        found.put(needle, shown == null ? null : inFile ? shown + " @" + definition.range.startLine : shown);
+      }
+      assertEquals(expected, found, mode);
+    }
+
+    // the type of x.class is Class, so completion after it offers Class's members
+    String text = "class C {\n  def run(String s) {\n    s.class.\n  }\n}\n";
+    assertTrue(labels(complete(path, text, 2, 12)).contains("simpleName"), labels(complete(path, text, 2, 12)).toString());
+
+    // a spread read calls each element's getter, not the list's isEmpty()
+    compile(path, "class D {\n  def run(List<String> l) {\n    l*.empty\n  }\n}\n");
+    assertNull(analyzer.hover(path, 2, 9));
   }
 
   /**

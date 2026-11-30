@@ -192,16 +192,8 @@ public class GroovyASTUtils {
                 return GroovyASTUtils.getMethodFromCallExpression(methodCallExpression, astVisitor);
             } else if (parentNode instanceof PropertyExpression) {
                 PropertyExpression propertyExpression = (PropertyExpression) parentNode;
-                PropertyNode propNode = GroovyASTUtils.getPropertyFromExpression(propertyExpression, astVisitor);
-                if (propNode != null) {
-                    return propNode;
-                }
-                FieldNode field = GroovyASTUtils.getFieldFromExpression(propertyExpression, astVisitor);
-                PropertyNode held = field == null ? null : classFileProperty(field);
-                if (held != null || field != null) {
-                    return held != null ? held : field;
-                }
-                return propertyExpression.getProperty() == node ? classGetter(propertyExpression, astVisitor) : null;
+                ASTNode member = readMember(propertyExpression, astVisitor);
+                return member instanceof MethodNode && propertyExpression.getProperty() != node ? null : member;
             }
         } else if (node instanceof VariableExpression) {
             VariableExpression variableExpression = (VariableExpression) node;
@@ -221,6 +213,68 @@ public class GroovyASTUtils {
     }
 
     /**
+     * The member a property read reaches, or null, as Groovy reads it at run time, in dynamic code and in static code
+     * that keeps the read: a property (a class file's too), else a getter, else a field. A read through {@code this} of
+     * a field its own class declares reads the field, and a Map reads a key.
+     */
+    private static ASTNode readMember(PropertyExpression expression, ASTNodeVisitor astVisitor) {
+        PropertyNode property = getPropertyFromExpression(expression, astVisitor);
+        if (property != null) {
+            return property;
+        }
+        FieldNode field = getFieldFromExpression(expression, astVisitor);
+        PropertyNode held = field == null ? null : classFileProperty(field);
+        if (held != null) {
+            return held;
+        }
+        Expression receiver = expression.getObjectExpression();
+        if (field != null && receiver instanceof VariableExpression && ((VariableExpression) receiver).isThisExpression()
+                && field.getDeclaringClass().equals(getEnclosingNodeOfType(expression, ClassNode.class, astVisitor))) {
+            return field;
+        }
+        MethodNode getter = getter(expression, astVisitor);
+        return getter != null ? getter : field;
+    }
+
+    /**
+     * The getter a property read calls, or null: {@code getName} or {@code isName}, a static one through a class name.
+     * A Map reads a key instead.
+     */
+    private static MethodNode getter(PropertyExpression expression, ASTNodeVisitor astVisitor) {
+        String name = expression.getPropertyAsString();
+        if (name == null || name.isEmpty()) {
+            return null;
+        }
+        if ("class".equals(name)) {
+            return classGetter(expression, astVisitor);
+        }
+        // a spread read, list*.name, calls the getter of each element, not of the list
+        if (expression.isSpreadSafe()) {
+            return null;
+        }
+        ClassNode receiver = getTypeOfReceiver(expression.getObjectExpression(), expression, astVisitor);
+        if (receiver == null || isMap(receiver)) {
+            return null;
+        }
+        boolean statics = expression.getObjectExpression() instanceof ClassExpression;
+        // getPlain for plain, getURL for URL, getaBC for aBC
+        String capitalized = MetaClassHelper.capitalize(name);
+        return members(() -> {
+            for (String prefix : List.of("get", "is")) {
+                MethodNode getter = receiver.getGetterMethod(prefix + capitalized);
+                if (getter != null && (getter.isStatic() || !statics)) {
+                    return getter;
+                }
+            }
+            return null;
+        }, null);
+    }
+
+    private static boolean isMap(ClassNode type) {
+        return type.equals(ClassHelper.MAP_TYPE) || type.implementsInterface(ClassHelper.MAP_TYPE);
+    }
+
+    /**
      * The method {@code x.class} calls, or null. Groovy reads it as {@code x.getClass()}, on a primitive too, except on
      * a Map, where it reads the key {@code class}. Static code names the method it calls: Groovy 2.5 and 3 keep the
      * property read (on 2.5, a Map's too), and from Groovy 4 a call replaces it.
@@ -234,7 +288,7 @@ public class GroovyASTUtils {
             return (MethodNode) target;
         }
         ClassNode receiver = getTypeOfReceiver(expression.getObjectExpression(), expression, astVisitor);
-        if (receiver != null && (receiver.equals(ClassHelper.MAP_TYPE) || receiver.implementsInterface(ClassHelper.MAP_TYPE))) {
+        if (receiver != null && isMap(receiver)) {
             return null;
         }
         return ClassHelper.OBJECT_TYPE.getMethod("getClass", Parameter.EMPTY_ARRAY);
@@ -439,15 +493,11 @@ public class GroovyASTUtils {
             return ((Expression) node).getType();
         } else if (node instanceof PropertyExpression) {
             PropertyExpression expression = (PropertyExpression) node;
-            PropertyNode propNode = GroovyASTUtils.getPropertyFromExpression(expression, astVisitor);
-            if (propNode != null) {
-                return getTypeOfNode(propNode, astVisitor);
+            ASTNode member = readMember(expression, astVisitor);
+            if (member instanceof MethodNode) {
+                return ((MethodNode) member).getReturnType();
             }
-            FieldNode fieldNode = GroovyASTUtils.getFieldFromExpression(expression, astVisitor);
-            if (fieldNode != null) {
-                return getTypeOfNode(fieldNode, astVisitor);
-            }
-            return expression.getType();
+            return member != null ? getTypeOfNode(member, astVisitor) : expression.getType();
         } else if (node instanceof Variable) {
             Variable var = (Variable) node;
             if (var.getName().equals("this")) {
