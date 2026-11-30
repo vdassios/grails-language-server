@@ -159,12 +159,17 @@ final class SourceText {
   }
 
   private int method(String name, boolean constructor, List<String> parameterTypes, int from, int to, int depth) {
-    Matcher matcher = Pattern.compile("(?<![\\w$.])" + Pattern.quote(name) + "\\s*\\(").matcher(code);
+    // the name first, so the scan skips ahead to it: a lookbehind first is tried at every offset, for each overload
+    Matcher matcher = Pattern.compile(Pattern.quote(name) + "\\s*\\(").matcher(code);
     matcher.region(from, to);
     int best = -1;
     int bestScore = Integer.MIN_VALUE;
     while (matcher.find()) {
       int start = matcher.start();
+      char previous = start > from ? code.charAt(start - 1) : ' ';
+      if (previous == '$' || previous == '.' || previous == '_' || previous < 128 && Character.isLetterOrDigit(previous)) {
+        continue;
+      }
       if (braces[start] != depth || parens[start] != 0 || !declares(start, from, constructor)) {
         continue;
       }

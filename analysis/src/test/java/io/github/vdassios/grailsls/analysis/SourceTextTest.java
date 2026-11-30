@@ -92,6 +92,19 @@ class SourceTextTest {
   }
 
   @Test
+  void aMethodIsNotTheEndOfALongerName() {
+    String text = String.join("\n",
+        "class A {",
+        "  int rename(int a) { return a; }",
+        "  int re$name(int a) { return a; }",
+        "  int re_name(int a) { return a; }",
+        "  int name(int a) { return a; }", // 4
+        "}",
+        "");
+    assertEquals("4:6", at(text, List.of("A"), "name", true, List.of("int")));
+  }
+
+  @Test
   void fieldsAndEnumConstantsAreFoundInTheirOwnClass() {
     assertEquals("6:30", java(List.of("Cart"), "NAME", false));
     assertEquals("7:24", java(List.of("Cart"), "items", false));
