@@ -5,7 +5,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.codehaus.groovy.ast.ASTNode;
 import org.codehaus.groovy.ast.AnnotationNode;
@@ -57,6 +59,14 @@ final class ClassFileSource {
    * the workspace's when the compile read the class from its class file.
    */
   static ClassFileSource of(ASTNode node, SourceLookup lookup) {
+    return of(node, lookup, new HashMap<>());
+  }
+
+  /**
+   * The same, with the source files read so far, by top-level class name: a request that looks up many members of a
+   * class (signature help's overloads) reads and scans its file once.
+   */
+  static ClassFileSource of(ASTNode node, SourceLookup lookup, Map<String, Source> sources) {
     boolean extension = node instanceof ExtensionMethodNode;
     if (extension) {
       // a Groovy extension method: the static method of its extension class, with the receiver as first parameter
@@ -67,31 +77,13 @@ final class ClassFileSource {
       return null;
     }
     String name = owner.getName();
-    String path;
-    String text;
-    if (owner.getModule() != null) {
-      // a class of the compile: the text it was compiled from (the open document's is not the file's)
-      SourceUnit unit = owner.getModule().getContext();
-      path = unit == null ? null : Navigation.path(unit.getSource().getURI());
-      text = path == null ? null : StringReaderSourceWithURI.text(unit);
-    } else {
-      int nested = name.indexOf('$', name.lastIndexOf('.') + 1);
-      String topLevel = nested < 0 ? name : name.substring(0, nested);
-      path = lookup == null ? null : lookup.classSource(topLevel);
-      if (path == null && lookup != null) {
-        // a class of the workspace's sources that the compile did not need, read from its class file: the extension
-        // class of a project's own extension method
-        path = lookup.fileOf(topLevel);
-      }
-      try {
-        text = path == null ? null : new String(Files.readAllBytes(Paths.get(path)), StandardCharsets.UTF_8);
-      } catch (IOException e) {
-        text = null;
-      }
-    }
-    if (text == null) {
+    int nested = name.indexOf('$', name.lastIndexOf('.') + 1);
+    String topLevel = nested < 0 ? name : name.substring(0, nested);
+    Source file = sources.computeIfAbsent(topLevel, key -> Source.read(owner, key, lookup));
+    if (file.text == null) {
       return null;
     }
+    String path = file.path;
     // an anonymous or local class (Outer$1) is not found by name: its enclosing class instead
     List<String> classes = new ArrayList<>();
     boolean named = true;
@@ -105,7 +97,7 @@ final class ClassFileSource {
     if (classes.isEmpty()) {
       return null;
     }
-    SourceText source = new SourceText(text);
+    SourceText source = file.text;
     SourceText.Found found;
     if (!named || node instanceof ClassNode) {
       found = source.find(classes, null, false, List.of());
@@ -134,6 +126,41 @@ final class ClassFileSource {
     List<String> parameters = owner.getModule() != null || found.parameters == null ? null
         : extension ? found.parameters.subList(1, found.parameters.size()) : found.parameters;
     return new ClassFileSource(path, found.range, found.comment == null ? null : Javadoc.markdown(found.comment), parameters);
+  }
+
+  /** A top-level class's source file and its text, both null when it has none. */
+  static final class Source {
+    final String path;
+    final SourceText text;
+
+    private Source(String path, SourceText text) {
+      this.path = path;
+      this.text = text;
+    }
+
+    private static Source read(ClassNode owner, String topLevel, SourceLookup lookup) {
+      String path;
+      String text;
+      if (owner.getModule() != null) {
+        // a class of the compile: the text it was compiled from (the open document's is not the file's)
+        SourceUnit unit = owner.getModule().getContext();
+        path = unit == null ? null : Navigation.path(unit.getSource().getURI());
+        text = path == null ? null : StringReaderSourceWithURI.text(unit);
+      } else {
+        path = lookup == null ? null : lookup.classSource(topLevel);
+        if (path == null && lookup != null) {
+          // a class of the workspace's sources that the compile did not need, read from its class file: the extension
+          // class of a project's own extension method
+          path = lookup.fileOf(topLevel);
+        }
+        try {
+          text = path == null ? null : new String(Files.readAllBytes(Paths.get(path)), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+          text = null;
+        }
+      }
+      return text == null ? new Source(null, null) : new Source(path, new SourceText(text));
+    }
   }
 
   /**

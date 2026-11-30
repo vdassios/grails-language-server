@@ -21,7 +21,9 @@ package io.github.vdassios.grailsls.analysis;
 
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.codehaus.groovy.ast.ASTNode;
 import org.codehaus.groovy.ast.ClassHelper;
@@ -80,8 +82,10 @@ public final class Signatures {
       return null;
     }
     List<SignatureHelp.Signature> signatures = new ArrayList<>();
+    // the overloads' class is read once for them all
+    Map<String, ClassFileSource.Source> sources = new HashMap<>();
     for (MethodNode method : methods) {
-      Navigation.Described described = Navigation.describe(method, ast, lookup);
+      Navigation.Described described = Navigation.describe(method, ast, lookup, sources);
       signatures.add(new SignatureHelp.Signature(described.signature, described.parameters, described.documentation));
     }
     int activeParameter = arguments instanceof ArgumentListExpression ? activeParameter(arguments.getExpressions(), line, column) : 0;

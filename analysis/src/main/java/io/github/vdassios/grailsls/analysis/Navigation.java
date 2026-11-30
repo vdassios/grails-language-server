@@ -24,8 +24,10 @@ import java.lang.reflect.Modifier;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -132,11 +134,16 @@ public final class Navigation {
    * parameters {@code argN} or {@code paramN}, gets their names from that same source text.
    */
   static Described describe(ASTNode declaration, ASTNodeVisitor ast, SourceLookup lookup) {
+    return describe(declaration, ast, lookup, new HashMap<>());
+  }
+
+  /** The same, with the source files read so far ({@link ClassFileSource#of(ASTNode, SourceLookup, Map)}). */
+  static Described describe(ASTNode declaration, ASTNodeVisitor ast, SourceLookup lookup, Map<String, ClassFileSource.Source> sources) {
     String documentation = declaration instanceof AnnotatedNode ? GroovydocUtils.markdown((AnnotatedNode) declaration) : null;
     if (documentation == null) {
       documentation = Gorm.documentation(declaration);
     }
-    ClassFileSource source = documentation == null ? ClassFileSource.of(declaration, lookup) : null;
+    ClassFileSource source = documentation == null ? ClassFileSource.of(declaration, lookup, sources) : null;
     if (source != null) {
       documentation = source.documentation;
     }

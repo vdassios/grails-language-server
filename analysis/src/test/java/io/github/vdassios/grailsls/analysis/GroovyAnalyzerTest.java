@@ -85,6 +85,7 @@ class GroovyAnalyzerTest {
 
     @Override
     public String classSource(String className) {
+      classSourceCalls.add(className);
       return classSources.get(className);
     }
 
@@ -110,6 +111,8 @@ class GroovyAnalyzerTest {
   private final Map<String, List<String>> jarClasses = new HashMap<>();
   /** Source files of classes that come from class files, as the server would find them in sources jars. */
   private final Map<String, String> classSources = new HashMap<>();
+  /** The classes whose source was asked for, in order. */
+  private final List<String> classSourceCalls = new ArrayList<>();
   /** The symbol index's classes, as the server would give them. */
   private final List<Symbol> types = new ArrayList<>();
 
@@ -868,6 +871,29 @@ class GroovyAnalyzerTest {
     assertEquals(2, documented.size(), documented.toString());
     assertTrue(documented.contains("public boolean startsWith(String prefix): Whether it starts with `prefix`."), documented.toString());
     assertTrue(documented.contains("public boolean startsWith(String prefix, int offset): The same, from an offset."), documented.toString());
+  }
+
+  /** Signature help reads a class file's source once for all the overloads it lists, not once for each. */
+  @Test
+  void signatureHelpReadsTheSourceOfAClassFileOnceForAllItsOverloads() throws IOException {
+    classSources.put("java.lang.Math", write("jdk/java/lang/Math.java", "package java.lang;\n\npublic final class Math {\n"
+        + "  /** The greater of two ints. */\n  public static int max(int a, int b) { return a; }\n"
+        + "  /** The greater of two longs. */\n  public static long max(long a, long b) { return a; }\n"
+        + "  /** The greater of two floats. */\n  public static float max(float a, float b) { return a; }\n"
+        + "  /** The greater of two doubles. */\n  public static double max(double a, double b) { return a; }\n}\n"));
+    String path = tmp.resolve("A.groovy").toString();
+    String text = "class A {\n  def run() {\n    Math.max(1, 2)\n  }\n}\n";
+    assertEquals(List.of(), errors(compile(path, text)));
+    classSourceCalls.clear();
+    SignatureHelp help = analyzer.signatureHelp(new CompileRequest(path, text, lookup, () -> false), 2, 14);
+    List<String> documented = new ArrayList<>();
+    for (SignatureHelp.Signature signature : help.signatures) {
+      documented.add(signature.label + ": " + signature.documentation);
+    }
+    Collections.sort(documented);
+    assertEquals(List.of("public static double max(double a, double b): The greater of two doubles.", "public static float max(float a, float b): The greater of two floats.",
+        "public static int max(int a, int b): The greater of two ints.", "public static long max(long a, long b): The greater of two longs."), documented);
+    assertEquals(List.of("java.lang.Math"), classSourceCalls);
   }
 
   /**
