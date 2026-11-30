@@ -340,6 +340,68 @@ public class GroovyASTUtils {
     }
 
     /**
+     * The accessor Groovy generates for a property of a class compiled from source, called by name, or null:
+     * {@code getPlain} for {@code plain}, also {@code isFlag} for a {@code boolean flag}, and {@code setPlain} unless the
+     * property is final. Groovy adds it to the class only when it generates the class's code, which the compile never
+     * reaches. So this makes it as the type checker does for static code: with the generated empty code, no position,
+     * and not in its class.
+     */
+    private static MethodNode generatedAccessor(ClassNode type, String name) {
+        PropertyNode property = accessorProperty(type, name);
+        if (property == null) {
+            return null;
+        }
+        int modifiers = Opcodes.ACC_PUBLIC | property.getModifiers() & Opcodes.ACC_STATIC;
+        // Groovy names a setter's parameter value
+        MethodNode accessor = name.equals("set" + MetaClassHelper.capitalize(property.getName()))
+                ? new MethodNode(name, modifiers, ClassHelper.VOID_TYPE, new Parameter[] { new Parameter(property.getOriginType(), "value") },
+                        ClassNode.EMPTY_ARRAY, StaticTypeCheckingVisitor.GENERATED_EMPTY_STATEMENT)
+                : new MethodNode(name, modifiers, property.getOriginType(), Parameter.EMPTY_ARRAY, ClassNode.EMPTY_ARRAY,
+                        StaticTypeCheckingVisitor.GENERATED_EMPTY_STATEMENT);
+        accessor.setDeclaringClass(property.getDeclaringClass());
+        return accessor;
+    }
+
+    /**
+     * The property of a class or its superclasses that Groovy generates an accessor of this name for, or null:
+     * {@code get} and the property's name capitalized as {@link MetaClassHelper#capitalize} does, also {@code is} for a
+     * {@code boolean}, and {@code set} for a property that isn't final.
+     */
+    private static PropertyNode accessorProperty(ClassNode type, String name) {
+        return members(() -> {
+            for (ClassNode current = type; current != null; current = current.getSuperClass()) {
+                for (PropertyNode property : current.getProperties()) {
+                    String capitalized = MetaClassHelper.capitalize(property.getName());
+                    if (name.equals("get" + capitalized) || name.equals("is" + capitalized) && ClassHelper.boolean_TYPE.equals(property.getType())
+                            || name.equals("set" + capitalized) && !java.lang.reflect.Modifier.isFinal(property.getModifiers())) {
+                        return property;
+                    }
+                }
+            }
+            return null;
+        }, null);
+    }
+
+    /**
+     * The property whose generated accessor a node is, or null: the accessor the type checker makes for a call by name
+     * in static code, or {@link #generatedAccessor}'s in dynamic code. It has the generated empty code and no position,
+     * and its class declares no method of its name. A call that leaves out a default argument has a method of its name
+     * there ({@link #madeFrom}).
+     */
+    static PropertyNode generatedAccessorProperty(ASTNode node) {
+        if (!(node instanceof MethodNode)) {
+            return null;
+        }
+        MethodNode accessor = (MethodNode) node;
+        ClassNode declaring = accessor.getDeclaringClass();
+        if (declaring == null || accessor.getCode() != StaticTypeCheckingVisitor.GENERATED_EMPTY_STATEMENT || accessor.getLineNumber() != -1
+                || !members(() -> declaring.getDeclaredMethods(accessor.getName()).isEmpty(), false)) {
+            return null;
+        }
+        return accessorProperty(declaring, accessor.getName());
+    }
+
+    /**
      * The Groovy property a field of a class file holds, or null. A class file keeps no property: Groovy compiles one to
      * a private field and its accessors, and marks the accessors it generates {@code @Generated}. So a private field is
      * a property when its class has such an accessor for it. A property whose getter the class declares, and that has no
@@ -592,6 +654,10 @@ public class GroovyASTUtils {
             List<MethodNode> methods = leftType == null ? Collections.emptyList()
                     : withoutOverridden(members(() -> leftType.getMethods(name), Collections.<MethodNode>emptyList()).stream()
                             .filter(method -> !className || method.isStatic()).collect(Collectors.toList()));
+            MethodNode accessor = methods.isEmpty() && leftType != null ? generatedAccessor(leftType, name) : null;
+            if (accessor != null && (!className || accessor.isStatic())) {
+                methods = Collections.singletonList(accessor);
+            }
             // Groovy's extension methods: after the type's own, and after the delegates' for a call without a receiver
             List<MethodNode> extensions = leftType == null ? Collections.emptyList() : extensionMethods(leftType, name, className, methods, astVisitor);
             if (leftType != null && className) {

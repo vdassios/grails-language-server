@@ -64,6 +64,11 @@ public final class Navigation {
     }
     Gorm.Target gorm = Gorm.target(offsetNode, ast, text, line, column);
     ASTNode definition = gorm != null ? gorm.node : GroovyASTUtils.getDefinition(offsetNode, true, ast);
+    // an accessor that Groovy generates for a property, called by name, a.getPlain(): the property's declaration
+    PropertyNode property = GroovyASTUtils.generatedAccessorProperty(definition);
+    if (property != null) {
+      definition = property;
+    }
     if (definition == null || definition.getLineNumber() == -1 || definition.getColumnNumber() == -1) {
       // not declared in the compile's sources: a class file's source, when one is on disk
       ClassFileSource source = ClassFileSource.of(definition != null ? definition : GroovyASTUtils.getDefinition(offsetNode, false, ast), lookup);

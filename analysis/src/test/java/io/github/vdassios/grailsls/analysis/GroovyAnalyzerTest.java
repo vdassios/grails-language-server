@@ -1282,6 +1282,55 @@ class GroovyAnalyzerTest {
   }
 
   /**
+   * A call by name of an accessor that Groovy generates for a property, {@code a.getPlain()}: the class compiled from
+   * source has no such method yet. Hover shows the accessor and definition goes to the property, in dynamic and static
+   * code, as for a class file. The call is typed by the accessor. An accessor the class declares, and a call that leaves
+   * out a default argument, keep their methods.
+   */
+  @Test
+  void aCallOfAGeneratedAccessorGoesToItsProperty() {
+    String path = tmp.resolve("A.groovy").toString();
+    String self = "  def self() { [getPlain(), this.getPlain()] }";
+    String run = "    [a.getPlain(), a.isFlag(), A.getCOUNT(), s.getPlain(), a.getURL(), a.getOwn(), a.opt(), a.getLabel().trim()]";
+    Map<String, String> expected = new java.util.LinkedHashMap<>();
+    expected.put("a.getPlain", "public int getPlain() @3");
+    expected.put("a.isFlag", "public boolean isFlag() @4");
+    expected.put("A.getCOUNT", "public static int getCOUNT() @2");
+    expected.put("s.getPlain", "public int getPlain() @3");
+    expected.put("a.getURL", "public String getURL() @6");
+    expected.put("a.getOwn", "public String getOwn() @8");
+    expected.put("a.opt", "public int opt(int x) @9");
+    expected.put("getLabel", "public String getLabel() @5");
+    expected.put("trim", "public String trim()");
+    expected.put("[getPlain", "public int getPlain() @3");
+    expected.put("this.getPlain", "public int getPlain() @3");
+    expected.put("a.setPlain", "public void setPlain @3");
+    for (String mode : List.of("// dynamic", "@groovy.transform.CompileStatic")) {
+      String text = mode + "\nclass A {\n  static int COUNT = 1\n  int plain\n  boolean flag\n  String label\n  String URL\n  String own\n"
+          + "  String getOwn() { own }\n  int opt(int x = 1) { x }\n" + self + "\n}\nclass Sub extends A {}\n"
+          + mode + "\nclass B {\n  def run(A a, Sub s) {\n" + run + "\n    a.setPlain(3)\n  }\n}\n";
+      assertEquals(List.of(), errors(compile(path, text)), mode);
+      Map<String, String> found = new java.util.LinkedHashMap<>();
+      for (String needle : expected.keySet()) {
+        String written = needle.equals("a.setPlain") ? "    a.setPlain(3)" : run.contains(needle) ? run : self;
+        int line = written == run ? 16 : written == self ? 10 : 17;
+        int column = written.indexOf(needle) + needle.length() - 1;
+        String hover = analyzer.hover(path, line, column);
+        Location definition = analyzer.definition(path, line, column);
+        // the type checker names a setter's parameter as the setter, Groovy's own setter names it value
+        String shown = hover == null ? null : hover.split("\n")[1].replaceAll("^(public void setPlain)\\(int \\w+\\)$", "$1");
+        boolean inFile = definition != null && definition.path.endsWith("A.groovy");
+        found.put(needle, shown == null ? null : inFile ? shown + " @" + definition.range.startLine : shown);
+      }
+      assertEquals(expected, found, mode);
+    }
+
+    // the call has the accessor's type, so completion after it offers String's members
+    String text = "class C {\n  String label\n  def run(C c) {\n    c.getLabel().\n  }\n}\n";
+    assertTrue(labels(complete(path, text, 3, 17)).contains("trim"), labels(complete(path, text, 3, 17)).toString());
+  }
+
+  /**
    * Groovy 2.5 parses {@code this} to one shared node, also used by the {@code previous()} and {@code next()} it
    * generates for every enum (and, in a Grails controller, by every implicit-this call in an action). Its parent in
    * the node lookup is wherever it was visited last: here the enum after the class.
