@@ -264,6 +264,8 @@ Completion of a name without a receiver, such as `prin`, also offers the extensi
 
 A Groovy class in a jar keeps no record of its properties. Groovy compiles each property to a private field and the getter and setter that it generates. The server shows that field as the property, as it shows a property from your sources. For example, hover on `SqlTypeMapper.VARCHAR_SIZE` shows `static final String VARCHAR_SIZE`, completion offers `VARCHAR_SIZE`, and go to definition takes you to the property in the sources jar. Groovy marks the accessors that it generates, so a private field with accessors that the class declares shows as its getter, which is what Groovy calls when you read the field.
 
+A call of a getter or setter that Groovy generates, such as `book.getTitle()`, shows that accessor, and go to definition takes you to the property. This works for a class in a jar and for one in your sources.
+
 ### Doc comments
 
 Hover, completion item details, and signature help show the declaration's doc comment. Groovy 2.5 does not keep comments on its syntax tree. So for your project's own sources on Groovy 2.5, the server reads the comment from the text that the file was compiled from.
