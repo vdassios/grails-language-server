@@ -481,7 +481,7 @@ public class GroovyASTUtils {
     }
 
     /** Whether Groovy generated a method of a class file: it marks it {@code @groovy.transform.Generated}. */
-    private static boolean generated(MethodNode method) {
+    static boolean generated(MethodNode method) {
         return members(() -> {
             for (AnnotationNode annotation : method.getAnnotations()) {
                 if (annotation.getClassNode().getName().equals("groovy.transform.Generated")) {

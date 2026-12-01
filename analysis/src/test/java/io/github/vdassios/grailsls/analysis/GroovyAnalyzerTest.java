@@ -60,6 +60,10 @@ import io.github.vdassios.grailsls.api.Symbol;
 
 /** Runs on Groovy 2.5 ({@code test}), 3, 4 and 5 ({@code testGroovy3}, {@code testGroovy4}, {@code testGroovy5}). */
 class GroovyAnalyzerTest {
+  /** String's class label, on the JDK the tests run on: JDK 12 added two interfaces. */
+  private static final String STRING = "public final class String implements Serializable, Comparable<String>, CharSequence"
+      + (Runtime.version().feature() >= 12 ? ", Constable, ConstantDesc" : "");
+
   @TempDir
   Path tmp;
 
@@ -1267,12 +1271,12 @@ class GroovyAnalyzerTest {
     expected.put("class ^Ab ", "abstract class Ab");
     expected.put("interface ^I ", "interface I");
     expected.put("enum ^E ", "enum E");
-    expected.put("AbstractMap.^SimpleEntry se", "public static class AbstractMap.SimpleEntry<K, V>");
+    expected.put("AbstractMap.^SimpleEntry se", "public static class AbstractMap.SimpleEntry<K, V> implements Map.Entry<K, V>, Serializable");
     expected.put("Character.^UnicodeBlock ub", "public static final class Character.UnicodeBlock extends Character.Subset");
     expected.put("Thread.^State ts", "public enum Thread.State");
     expected.put("Map.^Entry me", "public interface Map.Entry<K, V>");
-    expected.put("^String s", "public final class String");
-    expected.put("^AbstractMap am", "public abstract class AbstractMap<K, V>");
+    expected.put("^String s", STRING);
+    expected.put("^AbstractMap am", "public abstract class AbstractMap<K, V> implements Map<K, V>");
     for (String mode : List.of("// dynamic", "@groovy.transform.CompileStatic")) {
       String text = "package p\n" + mode + "\nclass A {\n  A(int a) {}\n  static class In {\n    In(int x) {}\n  }\n  class Inner {}\n"
           + "  static final class SF {}\n  private static class P {}\n  enum E2 { X }\n  static enum SE { Y }\n  def run() {\n"
@@ -1305,7 +1309,8 @@ class GroovyAnalyzerTest {
    * A class label names the class's kind as its declaration writes it: {@code enum}, {@code trait}, {@code record}
    * (Groovy 4 and later, native or emulated), {@code @interface}, {@code interface}, or {@code class}. It shows no
    * superclass that the kind implies ({@code Enum}, {@code Record}), and no modifier: a record is final, and a class
-   * nested in an interface in source is static.
+   * nested in an interface in source is static. It names the interfaces the class implements, or an interface extends,
+   * but not those Groovy adds: {@code GroovyObject} to a class, {@code Annotation} to an annotation type.
    */
   @Test
   void aClassLabelNamesItsKindAsItsDeclarationWrites() {
@@ -1315,36 +1320,48 @@ class GroovyAnalyzerTest {
     Map<String, String> expected = new java.util.LinkedHashMap<>();
     expected.put("enum ^E2 ", "enum A.E2");
     expected.put("enum ^SE ", "enum A.SE");
-    expected.put("enum ^E ", "enum E");
+    expected.put("enum ^E ", "enum E implements I, Runnable");
     expected.put("enum ^EB ", "enum EB");
     expected.put("trait ^T ", "trait T");
-    expected.put("trait ^TI ", "trait TI");
+    expected.put("trait ^TI ", "trait TI implements T, I");
+    // the AST keeps no keyword for a super trait, and lists it after the others
+    expected.put("trait ^TE ", "trait TE implements I, T");
     expected.put("@interface ^Ann ", "@interface Ann");
-    expected.put("interface ^IE ", "interface IE");
+    expected.put("interface ^IE ", "interface IE extends I, Comparable<IE>");
     expected.put("class ^InI ", "class O.InI");
     expected.put("class ^SInI ", "class O.SInI");
     expected.put("enum ^EnI ", "enum O.EnI");
     expected.put("interface ^IfI ", "interface O.IfI");
-    expected.put("class ^C ", "class C");
-    expected.put("class ^S ", "class S extends C");
-    expected.put("class ^Srt ", "class Srt");
+    expected.put("class ^C ", "class C implements I, Comparable<C>");
+    expected.put("class ^S ", "class S extends C implements Serializable");
+    // an interface a transform adds stays, as the class file shows it
+    expected.put("class ^Srt ", "class Srt implements Comparable<Srt>");
+    // Groovy adds GroovyObject to every other class
+    expected.put("class ^W ", "class W implements I, GroovyObject");
     expected.put("Thread.^State ts", "public enum Thread.State");
     expected.put("^Deprecated d", "public @interface Deprecated");
+    expected.put("^ArrayList al", "public class ArrayList<E> extends AbstractList<E> implements List<E>, RandomAccess, Cloneable, Serializable");
+    // a Groovy class file implements GroovyObject, and Groovy generated its methods; a Java class writes them
+    expected.put("^ConfigSlurper cs", "public class ConfigSlurper");
+    expected.put("^GroovyObjectSupport gs", "public abstract class GroovyObjectSupport implements GroovyObject");
+    expected.put("^GroovyInterceptable gi", "public interface GroovyInterceptable extends GroovyObject");
     // a class file's node doesn't know its outer class, so it shows static as compiled, as Javadoc does
     expected.put("HttpResponse.^BodyHandlers bh", "public static class HttpResponse.BodyHandlers");
     if (records) {
       expected.put("record ^NR(", "record A.NR");
       expected.put("record ^R(", "record R");
-      expected.put("record ^RI(", "record RI");
+      expected.put("record ^RI(", "record RI implements I");
     }
     for (String mode : List.of("// dynamic", "@groovy.transform.CompileStatic")) {
       String text = "package p\n" + mode + "\nclass A {\n  enum E2 { X }\n  static enum SE { Y }\n"
-          + (records ? "  record NR(int n) {}\n" : "") + "  def run() {\n    Thread.State ts = null\n    Deprecated d = null\n"
+          + (records ? "  record NR(int n) {}\n" : "") + "  def run() {\n    Thread.State ts = null\n    Deprecated d = null\n    ArrayList al = null\n"
+          + "    ConfigSlurper cs = null\n    GroovyObjectSupport gs = null\n    GroovyInterceptable gi = null\n"
           + "    java.net.http.HttpResponse.BodyHandlers bh = null\n  }\n}\nenum E implements I, Runnable {\n  Z\n  void run() {}\n}\n"
-          + "enum EB {\n  A { int g() { 1 } }\n  int g() { 0 }\n}\ntrait T {}\ntrait TI implements T, I {}\n@interface Ann {}\n"
+          + "enum EB {\n  A { int g() { 1 } }\n  int g() { 0 }\n}\ntrait T {}\ntrait TI implements T, I {}\ntrait TE extends T implements I {}\n@interface Ann {}\n"
           + "interface I {}\ninterface IE extends I, Comparable<IE> {}\n"
           + "interface O {\n  class InI {}\n  static class SInI {}\n  enum EnI { V }\n  interface IfI {}\n}\n"
           + "class C implements I, Comparable<C> {\n  int compareTo(C o) { 0 }\n}\nclass S extends C implements Serializable {}\n"
+          + "class W implements I, GroovyObject {}\n"
           + "@groovy.transform.Sortable class Srt { int a }\n" + (records ? "record R(int a) {}\nrecord RI(int a) implements I {}\n" : "");
       assertEquals(List.of(), errors(compile(path, text)), mode);
       List<String> lines = List.of(text.split("\n"));
@@ -1515,7 +1532,7 @@ class GroovyAnalyzerTest {
       for (String needle : needles) {
         expected.put(needle, "public final Class<?> getClass()");
       }
-      expected.put("String.class", "public final class String");
+      expected.put("String.class", STRING);
       // a Map reads the key class, but static code on Groovy 2.5 calls getClass()
       if (!(groovy25 && mode.startsWith("@"))) {
         expected.put("m.class", null);

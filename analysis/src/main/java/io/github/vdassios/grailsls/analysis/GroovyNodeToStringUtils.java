@@ -20,6 +20,7 @@
 package io.github.vdassios.grailsls.analysis;
 
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -39,6 +40,7 @@ import org.codehaus.groovy.transform.trait.Traits;
 public class GroovyNodeToStringUtils {
 	private static final String JAVA_OBJECT = "java.lang.Object";
 	private static final String JAVA_RECORD = "java.lang.Record";
+	private static final String GROOVY_OBJECT = "groovy.lang.GroovyObject";
 	/** The node metadata key under which Groovy's parser (4 and later) keeps a record's header. */
 	private static final String RECORD_HEADER = "_RECORD_HEADER";
 	/** The words a method declaration can start with, before its return type. */
@@ -87,7 +89,53 @@ public class GroovyNodeToStringUtils {
 			builder.append(" extends ");
 			builder.append(typeToString(superClass));
 		}
+		List<String> interfaces = interfaces(classNode, kind);
+		if (!interfaces.isEmpty()) {
+			// an interface extends the interfaces it names, and a trait may write extends for one super trait; the AST
+			// keeps no keyword for a trait's, and implements means the same
+			builder.append(kind.equals("interface") ? " extends " : " implements ");
+			builder.append(String.join(", ", interfaces));
+		}
 		return builder.toString();
+	}
+
+	/**
+	 * The interfaces a class implements, or an interface extends, as its declaration writes them. An annotation type
+	 * writes none, though it extends {@code Annotation}. An interface a transform adds ({@code Comparable} for
+	 * {@code @Sortable}, a delegate's for {@code @Delegate}) stays, as a class file shows it.
+	 */
+	private static List<String> interfaces(ClassNode classNode, String kind) {
+		List<String> written = new ArrayList<>();
+		if (kind.equals("@interface")) {
+			return written;
+		}
+		ClassNode node = classNode.redirect();
+		ClassNode[] interfaces = GroovyASTUtils.members(node::getUnresolvedInterfaces, new ClassNode[0]);
+		for (int i = 0; i < interfaces.length; i++) {
+			if (i < interfaces.length - 1 || !addedGroovyObject(node, interfaces[i])) {
+				written.add(typeToString(interfaces[i]));
+			}
+		}
+		return written;
+	}
+
+	/**
+	 * Whether a class's last interface is {@code GroovyObject} that Groovy added, as it does to a class that doesn't
+	 * implement it. From Groovy 4 it adds it to a class compiled from source before the server's last phase (2.5 and 3
+	 * later), with no position. A Groovy class file has it too, and Groovy generated its {@code getMetaClass()}; a Java
+	 * class that implements it ({@code GroovyObjectSupport}) writes that method.
+	 */
+	private static boolean addedGroovyObject(ClassNode node, ClassNode type) {
+		if (!type.getName().equals(GROOVY_OBJECT) || node.isInterface()) {
+			return false;
+		}
+		if (node.isPrimaryClassNode()) {
+			return type.getLineNumber() < 1;
+		}
+		return GroovyASTUtils.members(() -> {
+			MethodNode getMetaClass = node.getDeclaredMethod("getMetaClass", Parameter.EMPTY_ARRAY);
+			return getMetaClass != null && GroovyASTUtils.generated(getMetaClass);
+		}, false);
 	}
 
 	/**
