@@ -1695,6 +1695,31 @@ class GroovyAnalyzerTest {
   }
 
   /**
+   * An anonymous class has no name to find in the source text, so its declaration and its members' are looked up as
+   * its enclosing class's: they show no documentation, not the enclosing class's comment.
+   */
+  @Test
+  void anAnonymousClassShowsNoDocumentationOfItsEnclosingClass() {
+    String path = tmp.resolve("A.groovy").toString();
+    for (String mode : List.of("// dynamic", "@groovy.transform.CompileStatic")) {
+      String text = mode + "\n/** The holder. */\nclass A {\n  Runnable task() {\n    new Runnable() {\n      int count = 1\n"
+          + "      void run() { count }\n    }\n  }\n}\n";
+      assertEquals(List.of(), errors(compile(path, text)), mode);
+      Map<String, String> found = new java.util.LinkedHashMap<>();
+      for (String[] at : new String[][] {{"6", "      void run() { cou"}, {"6", "      void ru"}, {"2", "class "}}) {
+        String hover = analyzer.hover(path, Integer.parseInt(at[0]), at[1].length());
+        int rule = hover == null ? -1 : hover.indexOf("---\n\n");
+        found.put(at[1].trim(), hover == null ? "no hover" : rule < 0 ? null : hover.substring(rule + 5));
+      }
+      Map<String, String> expected = new java.util.LinkedHashMap<>();
+      expected.put("void run() { cou", null);
+      expected.put("void ru", null);
+      expected.put("class", "The holder.");
+      assertEquals(expected, found, mode);
+    }
+  }
+
+  /**
    * Groovy 2.5 parses {@code this} to one shared node, also used by the {@code previous()} and {@code next()} it
    * generates for every enum (and, in a Grails controller, by every implicit-this call in an action). Its parent in
    * the node lookup is wherever it was visited last: here the enum after the class.

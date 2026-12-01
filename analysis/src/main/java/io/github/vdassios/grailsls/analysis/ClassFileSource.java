@@ -84,7 +84,8 @@ final class ClassFileSource {
       return null;
     }
     String path = file.path;
-    // an anonymous or local class (Outer$1) is not found by name: its enclosing class instead
+    // an anonymous or local class (Outer$1) is not found by name: its enclosing class instead, without that one's
+    // documentation
     List<String> classes = new ArrayList<>();
     boolean named = true;
     for (String simpleName : name.substring(name.lastIndexOf('.') + 1).split("\\$")) {
@@ -125,7 +126,8 @@ final class ClassFileSource {
     }
     List<String> parameters = owner.getModule() != null || found.parameters == null ? null
         : extension ? found.parameters.subList(1, found.parameters.size()) : found.parameters;
-    return new ClassFileSource(path, found.range, found.comment == null ? null : Javadoc.markdown(found.comment), parameters);
+    return new ClassFileSource(path, found.range, !named || found.comment == null ? null : Javadoc.markdown(found.comment),
+        parameters);
   }
 
   /** A top-level class's source file and its text, both null when it has none. */
