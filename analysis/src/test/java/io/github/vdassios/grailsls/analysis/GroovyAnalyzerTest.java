@@ -1793,6 +1793,57 @@ class GroovyAnalyzerTest {
   }
 
   /**
+   * A spread over a Map, {@code m*.key}, goes through its entries: it reads or calls each {@code Map.Entry}'s member, in
+   * dynamic code at run time and where the type checker accepts it. The type checker accepts a read of {@code key} and
+   * {@code value}; on Groovy 2.5 also any read the Map answers, and from 5 an extension getter such as
+   * {@code metaClass}; a spread call only from 5. A read without the star reads the key.
+   */
+  @Test
+  void aSpreadOverAMapReachesEachEntrysMember() {
+    String version = groovy.lang.GroovySystem.getVersion();
+    boolean groovy25 = version.startsWith("2."), groovy5 = !version.matches("[234]\\..*");
+    String path = tmp.resolve("A.groovy").toString();
+    String type = "class A {\n  int plain\n}\n";
+    List<String> body = List.of("def r1 = m*.key", "def r2 = m*.value", "def r3 = { -> m*.key }", "def r4 = m*.getValue()",
+        "def r5 = m*.class", "def r6 = m*.metaClass", "def r7 = m*.plain", "def r8 = m.key", "def r9 = raw*.value", "def r10 = m*.empty",
+        "def r11 = sub*.key");
+    List<String> names = List.of("key", "value", "key", "getValue", "class", "metaClass", "plain", "key", "value", "empty", "key");
+    Map<String, String> dynamic = new java.util.LinkedHashMap<>();
+    Map<String, String> checked = new java.util.LinkedHashMap<>();
+    for (int i = 0; i < body.size(); i++) {
+      String name = names.get(i);
+      String shown = body.get(i).contains("m.key") ? null : name.equals("key") ? "public K getKey()" : name.contains("alue") ? "public V getValue()"
+          : name.equals("class") ? "public final Class<?> getClass()" : name.equals("metaClass") ? "public MetaClass getMetaClass()" : null;
+      dynamic.put(body.get(i), shown);
+      boolean accepted = name.equals("getValue") ? groovy5 : name.equals("class") ? groovy25 : name.equals("metaClass") ? groovy25 || groovy5 : true;
+      checked.put(body.get(i), accepted ? shown : null);
+    }
+    List<List<Object>> modes = List.of(
+        List.of("", "", dynamic),
+        List.of("@groovy.transform.CompileStatic", "", checked),
+        List.of("@groovy.transform.TypeChecked", "", checked),
+        List.of("@groovy.transform.CompileStatic", "@groovy.transform.CompileDynamic", dynamic));
+    for (List<Object> mode : modes) {
+      String text = type + "class S extends LinkedHashMap<String, A> {}\n" + mode.get(0) + "\nclass B {\n  " + mode.get(1)
+          + "\n  def run(Map<String, A> m, Map raw, S sub) {\n    " + String.join("\n    ", body) + "\n  }\n}\n";
+      compile(path, text);
+      Map<String, String> found = new java.util.LinkedHashMap<>();
+      for (int i = 0; i < body.size(); i++) {
+        String line = body.get(i);
+        String name = names.get(i);
+        int column = 4 + line.lastIndexOf(name) + name.length() - 1;
+        String hover = analyzer.hover(path, 8 + i, column);
+        found.put(line, hover == null ? null : hover.split("\n")[1]);
+      }
+      assertEquals(mode.get(2), found, mode.get(0) + " " + mode.get(1));
+      // completion after the star keeps the entry's members, also where the type checker accepts key and value only
+      String typed = text.replace("def r1 = m*.key", "def r1 = m*.ke");
+      List<String> labels = labels(complete(path, typed, 8, 18));
+      assertTrue(labels.contains("key") || labels.contains("getKey"), mode.get(0) + " " + mode.get(1) + ": " + labels);
+    }
+  }
+
+  /**
    * A read that Groovy answers through one of its extension getters, {@code l.indices} ({@code getIndices(Collection)}),
    * shows it and goes to it, in dynamic, static, and type-checked code, on any receiver and through a bare name. The
    * collection's getter wins over each element's member of the name, and a type's own property or getter wins over the

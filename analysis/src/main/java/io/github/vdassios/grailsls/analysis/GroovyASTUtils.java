@@ -73,6 +73,7 @@ import org.codehaus.groovy.transform.stc.ExtensionMethodNode;
 import org.codehaus.groovy.transform.stc.StaticTypeCheckingSupport;
 import org.codehaus.groovy.transform.stc.StaticTypeCheckingVisitor;
 import org.codehaus.groovy.transform.stc.StaticTypesMarker;
+import groovy.lang.GroovySystem;
 import groovyjarjarasm.asm.Opcodes;
 
 public class GroovyASTUtils {
@@ -240,6 +241,9 @@ public class GroovyASTUtils {
      * has no member of the name ({@link #readType}).
      */
     private static ASTNode readMember(PropertyExpression expression, ASTNodeVisitor astVisitor) {
+        if (rejectedMapSpread(expression, astVisitor)) {
+            return null;
+        }
         ClassNode receiver = getTypeOfReceiver(expression.getObjectExpression(), expression, astVisitor);
         return memberOf(expression, readType(expression, receiver, astVisitor), astVisitor);
     }
@@ -641,11 +645,33 @@ public class GroovyASTUtils {
         }
         // a primitive, x in int x; x.intValue(), has the methods of its boxed type, as Groovy calls them; void has none
         ClassNode type = getTypeOfNode(receiver, astVisitor);
-        // a spread read or call, l*.name: each element's, of a list or an array (unknown for a list with no type argument)
+        // a spread read or call, l*.name: each element's, of a list or an array (unknown for a list with no type argument), or each entry's of a Map
         if (type != null && spreads(receiver, expression)) {
             type = elementType(type);
         }
         return type != null && ClassHelper.isPrimitiveType(type) && !ClassHelper.VOID_TYPE.equals(type) ? ClassHelper.getWrapper(type) : type;
+    }
+
+    /** The major version of the Groovy that compiles the code. */
+    private static final int GROOVY = Integer.parseInt(GroovySystem.getVersion().split("\\.")[0]);
+
+    /**
+     * Whether the type checker rejects a spread read or call over a Map ({@code m*.name}, through its entries, see
+     * {@link #elementType}) in code it checks ({@link #typeChecked}). It accepts a read of {@code key} or {@code value}.
+     * Groovy 2.5 also accepts any read the Map answers, and Groovy 5 and later an extension getter such as
+     * {@code metaClass}, but not {@code class}; a call only from Groovy 5. Completion still offers the entry's members.
+     */
+    private static boolean rejectedMapSpread(ASTNode access, ASTNodeVisitor astVisitor) {
+        Expression receiver = access instanceof PropertyExpression ? ((PropertyExpression) access).getObjectExpression()
+                : access instanceof MethodCallExpression ? ((MethodCallExpression) access).getObjectExpression() : null;
+        if (receiver == null || !spreads(receiver, access)) {
+            return false;
+        }
+        String name = access instanceof PropertyExpression ? ((PropertyExpression) access).getPropertyAsString() : null;
+        boolean rejected = name == null ? GROOVY < 5
+                : GROOVY >= 3 && !"key".equals(name) && !"value".equals(name) && (GROOVY < 5 || "class".equals(name));
+        ClassNode type = rejected ? getTypeOfNode(receiver, astVisitor) : null;
+        return type != null && members(() -> isMap(type), false) && typeChecked(access, astVisitor);
     }
 
     /**
@@ -776,10 +802,21 @@ public class GroovyASTUtils {
         }
     }
 
-    /** The element type of an array or of an {@code Iterable} with its type argument; null when unknown. */
+    /**
+     * The element type of an array or of an {@code Iterable} with its type argument, null when unknown; a Map's is its
+     * {@code Map.Entry}, which a spread or a loop goes through: with the Map's type arguments, raw without them.
+     */
     static ClassNode elementType(ClassNode collection) {
         if (collection.isArray()) {
             return collection.getComponentType();
+        }
+        if (members(() -> isMap(collection), false)) {
+            ClassNode entry = ClassHelper.make(Map.Entry.class).getPlainNodeReference();
+            GenericsType[] generics = collection.getGenericsTypes();
+            if (generics != null && generics.length == 2 && Arrays.stream(generics).noneMatch(generic -> generic.isPlaceholder() || generic.isWildcard())) {
+                entry.setGenericsTypes(new GenericsType[] { new GenericsType(generics[0].getType()), new GenericsType(generics[1].getType()) });
+            }
+            return entry;
         }
         GenericsType[] generics = collection.getGenericsTypes();
         if (generics == null || generics.length != 1 || generics[0].isPlaceholder() || generics[0].isWildcard()) {
@@ -791,6 +828,9 @@ public class GroovyASTUtils {
     public static List<MethodNode> getMethodOverloadsFromCallExpression(MethodCall node, ASTNodeVisitor astVisitor) {
         if (node instanceof MethodCallExpression) {
             MethodCallExpression methodCallExpr = (MethodCallExpression) node;
+            if (rejectedMapSpread(methodCallExpr, astVisitor)) {
+                return Collections.emptyList();
+            }
             ClassNode leftType = getTypeOfReceiver(methodCallExpr.getObjectExpression(), methodCallExpr, astVisitor);
             String name = methodCallExpr.getMethod().getText();
             boolean className = methodCallExpr.getObjectExpression() instanceof ClassExpression;

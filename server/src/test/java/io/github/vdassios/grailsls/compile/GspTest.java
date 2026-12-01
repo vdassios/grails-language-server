@@ -616,8 +616,8 @@ abstract class GspTest {
     String c = app().controller;
     String actions = "package fixture." + app().namespace + "\n\nclass " + controllerFile().replace(".groovy", "") + " {\n"
         + "    def index() {\n        render(view: 'index', model: [total: 3])\n    }\n\n"
-        + "    def shown(Long id) {\n        String title = 't'\n        List<String> words = []\n        def other = id\n"
-        + "        render view: '/" + c + "/shown', model: [title: title, words: words, other: other, owner: new " + domainType() + "(), found: id]\n    }\n\n"
+        + "    def shown(Long id) {\n        String title = 't'\n        List<String> words = []\n        Map<String, Integer> counts = [:]\n        def other = id\n"
+        + "        render view: '/" + c + "/shown', model: [title: title, words: words, counts: counts, other: other, owner: new " + domainType() + "(), found: id]\n    }\n\n"
         + "    def listed() {\n        [count: 1L]\n    }\n}\n";
     open = Map.of(controller, actions);
     String index = "<p>${total}</p>\n";
@@ -640,6 +640,12 @@ abstract class GspTest {
     assertEquals(shown.toString() + ":0:12", set.path + ":" + set.range.startLine + ":" + set.range.startColumn, "the var attribute");
     assertTrue(labels(completion(shown, "<g:set var=\"shout\" value=\"${title.toUpperCase()}\"/>${shout.}\n", "${shout.")).contains("toLowerCase"));
     assertTrue(labels(completion(shown, "<g:each in=\"${words}\" var=\"word\">\n  ${word.}\n</g:each>\n", "${word.")).contains("toLowerCase"), "the element type");
+    // a loop over a map goes through its entries
+    String entries = "<g:each in=\"${counts}\" var=\"e\">${e.key}</g:each>\n";
+    String key = query(shown, entries, "e.key}", 3, (a, path, line, column) -> a.hover(path, line, column));
+    assertTrue(key != null && key.contains("getKey()"), "a map's entry: " + key);
+    List<String> entry = labels(completion(shown, "<g:each in=\"${counts}\" var=\"e\">\n  ${e.}\n</g:each>\n", "${e."));
+    assertTrue(entry.contains("getValue") || entry.contains("value"), "a map's entry: " + entry);
     assertTrue(labels(completion(shown, "<p>${owner.}</p>\n", "${owner.")).contains("save"), "the domain class");
 
     Path listed = views.resolve(c).resolve("listed.gsp");
