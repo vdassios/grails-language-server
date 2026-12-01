@@ -64,6 +64,8 @@ final class SourceText {
   private final int[] parens;
   /** Start and end offsets of the documentation comments. */
   private final List<int[]> comments = new ArrayList<>();
+  /** The line starts of {@link #text}, built at the first member found: a class file's text serves many lookups. */
+  private Lines lines;
 
   SourceText(String text) {
     this.text = text;
@@ -358,7 +360,10 @@ final class SourceText {
   }
 
   private Range range(int offset, int length) {
-    return new Lines(text).range(offset, offset + length);
+    if (lines == null) {
+      lines = new Lines(text);
+    }
+    return lines.range(offset, offset + length);
   }
 
   /**
