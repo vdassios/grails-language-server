@@ -219,6 +219,12 @@ public class GroovyASTUtils {
         } else if (node instanceof VariableExpression) {
             VariableExpression variableExpression = (VariableExpression) node;
             Variable accessedVariable = variableExpression.getAccessedVariable();
+            if ((accessedVariable instanceof FieldNode || accessedVariable instanceof PropertyNode)
+                    && (accessedVariable.getModifiers() & Opcodes.ACC_STATIC) == 0
+                    && staticScope(variableExpression, astVisitor)) {
+                // an instance member named in a closure of a static method reads the Class object's getter, if any
+                return classObjectGetter(variableExpression.getName(), astVisitor);
+            }
             PropertyNode held = accessedVariable instanceof FieldNode ? classFileProperty((FieldNode) accessedVariable) : null;
             if (held != null) {
                 return held;
@@ -251,22 +257,35 @@ public class GroovyASTUtils {
     /** The member a property read reaches on a type, by the rule of {@link #readMember}; null for a null type. */
     private static ASTNode memberOf(PropertyExpression expression, ClassNode receiver, ASTNodeVisitor astVisitor) {
         String name = expression.getProperty().getText();
+        Expression object = expression.getObjectExpression();
+        // a class name reaches the class's static members, then its Class object's getters ({@link #classObjectGetter})
+        boolean className = object instanceof ClassExpression;
         PropertyNode property = receiver == null ? null : members(() -> receiver.getProperty(name), null);
-        if (property != null) {
+        if (property != null && (!className || property.isStatic())) {
             return property;
         }
-        FieldNode field = receiver == null ? null : members(() -> receiver.getField(name), null);
+        FieldNode field = receiver == null ? null : members(() -> {
+            FieldNode found = receiver.getField(name);
+            return found != null && (!className || found.isStatic()) ? found : null;
+        }, null);
         PropertyNode held = field == null ? null : classFileProperty(field);
         if (held != null) {
             return held;
         }
-        Expression object = expression.getObjectExpression();
         if (field != null && object instanceof VariableExpression && ((VariableExpression) object).isThisExpression()
                 && field.getDeclaringClass().equals(getEnclosingNodeOfType(expression, ClassNode.class, astVisitor))) {
             return field;
         }
         MethodNode getter = getter(expression, receiver, astVisitor);
-        return getter != null ? getter : field;
+        if (getter != null || field != null) {
+            return getter != null ? getter : field;
+        }
+        if (!className || expression instanceof AttributeExpression) {
+            return null;
+        }
+        // static code on Groovy 2.5 and 3 keeps the read and calls the type checker's target: P.metaClass, DGM's getMetaClass(Object)
+        Object target = staticallyCompiled(expression, astVisitor) ? expression.getNodeMetaData(StaticTypesMarker.DIRECT_METHOD_CALL_TARGET) : null;
+        return target instanceof MethodNode ? (MethodNode) target : classObjectGetter(name, astVisitor);
     }
 
     /**
@@ -361,22 +380,37 @@ public class GroovyASTUtils {
         if ("class".equals(name)) {
             return classGetter(expression, astVisitor);
         }
-        if (receiver == null || isMap(receiver)) {
+        boolean statics = expression.getObjectExpression() instanceof ClassExpression;
+        // a class name is no Map: HashMap.name reads no key
+        if (receiver == null || !statics && isMap(receiver)) {
             return null;
         }
-        boolean statics = expression.getObjectExpression() instanceof ClassExpression;
         // getPlain for plain, getURL for URL, getaBC for aBC
-        String capitalized = MetaClassHelper.capitalize(name);
+        return getter(receiver, MetaClassHelper.capitalize(name), statics, astVisitor);
+    }
+
+    /** A type's getter by a capitalized name, a static one for a class name, else one that Groovy adds ({@link #groovyGetter}). */
+    private static MethodNode getter(ClassNode type, String capitalized, boolean statics, ASTNodeVisitor astVisitor) {
         MethodNode own = members(() -> {
             for (String prefix : List.of("get", "is")) {
-                MethodNode getter = receiver.getGetterMethod(prefix + capitalized);
+                MethodNode getter = type.getGetterMethod(prefix + capitalized);
                 if (getter != null && (getter.isStatic() || !statics)) {
                     return getter;
                 }
             }
             return null;
         }, null);
-        return own != null ? own : groovyGetter(receiver, capitalized, statics, astVisitor);
+        return own != null ? own : groovyGetter(type, capitalized, statics, astVisitor);
+    }
+
+    /**
+     * The getter that a read through a class name reaches on the {@code Class} object when the class has no static
+     * member of the name: {@code Class}'s own, {@code P.name} ({@code getName()}), else its extension getter,
+     * {@code P.metaClass} ({@code getMetaClass(Class)}). The class's instance members don't count: {@code Thread.name}
+     * is {@code Class.getName()} too.
+     */
+    private static MethodNode classObjectGetter(String name, ASTNodeVisitor astVisitor) {
+        return getter(ClassHelper.CLASS_Type, MetaClassHelper.capitalize(name), false, astVisitor);
     }
 
     /**
@@ -590,6 +624,7 @@ public class GroovyASTUtils {
      * A name the scope visitor left unbound (a DynamicVariable): a member of the enclosing class added after it ran, by
      * a transformation (Grails's {@code log}) or a trait ({@code params}, {@code out}): a field or property of that
      * name, else its getter, else one that Groovy adds ({@link #groovyGetter}): {@code metaClass}, {@code properties}.
+     * In a static scope ({@link #staticScope}), the class's static ones, else its {@code Class} object's getter.
      * Null when the class has none.
      */
     private static ASTNode getMemberOfDynamicVariable(VariableExpression variable, ASTNodeVisitor astVisitor) {
@@ -598,26 +633,33 @@ public class GroovyASTUtils {
         if (owner == null || name.isEmpty() || variable.isThisExpression() || variable.isSuperExpression()) {
             return null;
         }
+        boolean statics = staticScope(variable, astVisitor);
         return members(() -> {
             PropertyNode property = owner.getProperty(name);
-            if (property != null) {
+            if (property != null && (!statics || property.isStatic())) {
                 return property;
             }
             FieldNode field = owner.getField(name);
-            if (field != null) {
+            if (field != null && (!statics || field.isStatic())) {
                 return field;
             }
-            String capitalized = Character.toUpperCase(name.charAt(0)) + name.substring(1);
-            MethodNode getter = owner.getGetterMethod("get" + capitalized);
-            if (getter == null) {
-                getter = owner.getGetterMethod("is" + capitalized);
-            }
-            if (getter == null) {
-                MethodNode method = (MethodNode) getEnclosingNodeOfType(variable, MethodNode.class, astVisitor);
-                getter = groovyGetter(owner, capitalized, method != null && method.isStatic(), astVisitor);
-            }
-            return getter;
+            MethodNode getter = getter(owner, MetaClassHelper.capitalize(name), statics, astVisitor);
+            return getter != null || !statics ? getter : classObjectGetter(name, astVisitor);
         }, null);
+    }
+
+    /**
+     * Whether a node is in a static method or a static field's initializer: a bare name there that is no variable, in a
+     * closure, reads the class's static member, else a getter of its {@code Class} object ({@link #classObjectGetter}).
+     */
+    private static boolean staticScope(ASTNode node, ASTNodeVisitor astVisitor) {
+        for (ASTNode current = node; current != null && !(current instanceof ClassNode); current = astVisitor.getParent(current)) {
+            if (current instanceof MethodNode || current instanceof FieldNode || current instanceof PropertyNode) {
+                return current instanceof MethodNode ? ((MethodNode) current).isStatic()
+                        : current instanceof FieldNode ? ((FieldNode) current).isStatic() : ((PropertyNode) current).isStatic();
+            }
+        }
+        return false;
     }
 
     private static ClassNode tryToResolveOriginalClassNode(ClassNode node, boolean strict, ASTNodeVisitor ast) {
@@ -833,7 +875,9 @@ public class GroovyASTUtils {
             }
             ClassNode leftType = getTypeOfReceiver(methodCallExpr.getObjectExpression(), methodCallExpr, astVisitor);
             String name = methodCallExpr.getMethod().getText();
-            boolean className = methodCallExpr.getObjectExpression() instanceof ClassExpression;
+            // so does a call without a receiver in a closure of a static method, whose this is the Class object
+            boolean className = methodCallExpr.getObjectExpression() instanceof ClassExpression
+                    || methodCallExpr.isImplicitThis() && staticScope(methodCallExpr, astVisitor);
             // a class name reaches only the class's static methods, Thread.start() not start(), in static and dynamic code
             List<MethodNode> methods = leftType == null ? Collections.emptyList()
                     : withoutOverridden(members(() -> leftType.getMethods(name), Collections.<MethodNode>emptyList()).stream()

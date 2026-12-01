@@ -1904,6 +1904,126 @@ class GroovyAnalyzerTest {
     }
   }
 
+  /**
+   * A read through a class name, {@code P.name}, reaches the class's static property, getter, or field of the name,
+   * else {@code Class}'s getter ({@code getName()}), else {@code Class}'s extension getter ({@code getMetaClass(Class)}),
+   * never the class's instance members, in dynamic, static, and type-checked code. Static code on Groovy 2.5 and 3 keeps
+   * the read and calls the type checker's target, DGM's {@code getMetaClass(Object)} for {@code P.metaClass}.
+   */
+  @Test
+  void aReadThroughAClassNameShowsClasssGetter() throws IOException {
+    String cls = write("jdk/java/lang/Class.java", "package java.lang;\n\npublic final class Class<T> {\n  public String getName() {}\n"
+        + "  public String getSimpleName() {}\n  public boolean isInterface() {}\n}\n");
+    classSources.put("java.lang.Class", cls);
+    String dgm = write("groovy/org/codehaus/groovy/runtime/DefaultGroovyMethods.java", "package org.codehaus.groovy.runtime;\n\n"
+        + "public class DefaultGroovyMethods {\n  public static MetaClass getMetaClass(Object obj) {}\n"
+        + "  public static MetaClass getMetaClass(Class c) {}\n  public static URL getLocation(Class self) {}\n"
+        + "  public static Map getProperties(Object self) {}\n}\n");
+    classSources.put("org.codehaus.groovy.runtime.DefaultGroovyMethods", dgm);
+    String version = groovy.lang.GroovySystem.getVersion();
+    boolean groovy5 = !version.matches("[234]\\..*");
+    boolean keepsRead = version.matches("[23]\\..*");
+    String path = tmp.resolve("A.groovy").toString();
+    String type = "class P {}\nclass SP { static String name = 'sp' }\nclass SG { static String getName() { 'sg' } }\n"
+        + "class SF { public static String name = 'sf' }\nclass IP { String name = 'ip' }\nclass IG { String getName() { 'ig' } }\n"
+        + "class SPR { static String properties = 'spr' }\n";
+    Map<String, String> expected = new java.util.LinkedHashMap<>();
+    expected.put("[P.name", "public String getName()");
+    expected.put("P.simpleName", "public String getSimpleName()");
+    expected.put("P.interface", "public boolean isInterface()");
+    expected.put("P.class.name", "public String getName()");
+    expected.put("P.metaClass", "public MetaClass getMetaClass()");
+    expected.put("P.properties", groovy5 ? "public Map<String, Object> getProperties()" : "public Map getProperties()");
+    expected.put("P.location", "public URL getLocation()");
+    expected.put("String.name", "public String getName()");
+    expected.put("Thread.name", "public String getName()");
+    expected.put("IP.name", "public String getName()");
+    expected.put("IG.name", "public String getName()");
+    expected.put("Math.metaClass", "public MetaClass getMetaClass()");
+    expected.put("SP.name", "static String name @2");
+    expected.put("SG.name", "static String getName() @3");
+    expected.put("SF.name", "public static String name @4");
+    expected.put("SPR.properties", "static String properties @7");
+    expected.put("System.properties", "public static Properties getProperties()");
+    expected.put("trim", "public String trim()");
+    expected.put("SP.class.name", "static String name @2");
+    expected.put("{ P.simpleName", "public String getSimpleName()");
+    Map<String, String> definitions = new java.util.LinkedHashMap<>();
+    definitions.put("[P.name", cls + ":3:16");
+    definitions.put("P.simpleName", cls + ":4:16");
+    definitions.put("P.interface", cls + ":5:17");
+    definitions.put("Thread.name", cls + ":3:16");
+    definitions.put("IG.name", cls + ":3:16");
+    definitions.put("P.metaClass", dgm + ":4:26");
+    definitions.put("Math.metaClass", dgm + ":4:26");
+    definitions.put("P.location", dgm + ":5:20");
+    definitions.put("P.properties", dgm + ":6:20");
+    for (String mode : List.of("// dynamic", "@groovy.transform.CompileStatic", "@groovy.transform.TypeChecked")) {
+      // static code on Groovy 2.5 and 3 rejects P.location: "Access to P#location is forbidden"
+      boolean rejectsLocation = keepsRead && mode.contains("CompileStatic");
+      String run = "    [P.name, P.simpleName, P.interface, P.class.name, P.metaClass, P.properties," + (rejectsLocation ? "" : " P.location,")
+          + " String.name, Thread.name, IP.name, IG.name, Math.metaClass, SP.name, SG.name, SF.name, SPR.properties, System.properties,"
+          + " P.name.trim(), SP.class.name, { P.simpleName }]";
+      String text = "// " + mode + "\n" + type + mode + "\nclass B {\n  def run() {\n" + run + "\n  }\n}\n";
+      assertEquals(List.of(), errors(compile(path, text)), mode);
+      Map<String, String> wanted = new java.util.LinkedHashMap<>(expected);
+      Map<String, String> reached = new java.util.LinkedHashMap<>(definitions);
+      if (rejectsLocation) {
+        wanted.remove("P.location");
+        reached.remove("P.location");
+      }
+      assertEquals(wanted, hoversWithDefinitions(path, 11, run, wanted.keySet()), mode);
+      Map<String, String> found = new java.util.LinkedHashMap<>();
+      for (String needle : reached.keySet()) {
+        found.put(needle, location(analyzer.definition(path, 11, run.indexOf(needle) + needle.length() - 1)));
+      }
+      if (keepsRead && mode.contains("CompileStatic")) {
+        // static code calls the type checker's target, DGM's getMetaClass(Object), on the Class object
+        reached.put("P.metaClass", dgm + ":3:26");
+        reached.put("Math.metaClass", dgm + ":3:26");
+      }
+      assertEquals(reached, found, mode);
+    }
+  }
+
+  /**
+   * In a closure of a static method or of a static field's initializer, {@code this} is the Class object: a bare name
+   * reads the class's static member, else {@code Class}'s getter, and a call without a receiver reaches the class's
+   * static methods, else {@code Class}'s, never the class's instance members. Static code makes such a read a call.
+   */
+  @Test
+  void aBareNameInAClosureOfAStaticMethodReadsTheClassObject() {
+    String path = tmp.resolve("A.groovy").toString();
+    for (String mode : List.of("// dynamic", "@groovy.transform.CompileStatic", "@groovy.transform.TypeChecked")) {
+      boolean dynamic = mode.startsWith("//");
+      // the type checker rejects iname, im(), and an instance closure's simpleName; Groovy 2.5's a Class method call
+      String run = "    [{ -> name }, { -> simpleName }, { -> sname }, { -> location }, { -> { -> simpleName } }"
+          + (dynamic ? ", { -> iname }, { -> getSimpleName() }, { -> sm() }, { -> im() }]" : "]");
+      String text = mode + "\nclass Q {\n  static String sname\n  String iname\n  static Object sm() { 1 }\n  Object im() { 2 }\n"
+          + "  static s() {\n" + run + "\n  }\n  static c = { -> simpleName }\n" + (dynamic ? "  def i() { { -> simpleName } }\n" : "") + "}\n";
+      assertEquals(List.of(), errors(compile(path, text)), mode);
+      Map<String, String> expected = new java.util.LinkedHashMap<>();
+      expected.put("{ -> name", "public String getName()");
+      expected.put("{ -> simpleName", "public String getSimpleName()");
+      expected.put("{ -> sname", "static String sname @2");
+      expected.put("{ -> location", "public URL getLocation()");
+      expected.put("{ -> { -> simpleName", "public String getSimpleName()");
+      if (dynamic) {
+        expected.put("{ -> iname", null);
+        expected.put("{ -> getSimpleName", "public String getSimpleName()");
+        expected.put("{ -> sm", "static Object sm() @4");
+        expected.put("{ -> im", null);
+      }
+      assertEquals(expected, hoversWithDefinitions(path, 7, run, expected.keySet()), mode);
+      String field = text.split("\n")[9];
+      assertEquals("public String getSimpleName()", hoversWithDefinitions(path, 9, field, List.of("simpleName")).get("simpleName"), mode);
+      if (dynamic) {
+        String instance = text.split("\n")[10];
+        assertEquals(null, hoversWithDefinitions(path, 10, instance, List.of("simpleName")).get("simpleName"), mode);
+      }
+    }
+  }
+
   /** Hover at the last character of each needle in a line: its label, and the line of its definition in the file. */
   private Map<String, String> hoversWithDefinitions(String path, int line, String written, java.util.Collection<String> needles) {
     Map<String, String> found = new java.util.LinkedHashMap<>();
