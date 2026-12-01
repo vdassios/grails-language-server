@@ -44,6 +44,7 @@ import org.codehaus.groovy.ast.Parameter;
 import org.codehaus.groovy.ast.PropertyNode;
 import org.codehaus.groovy.ast.Variable;
 import org.codehaus.groovy.ast.ClassHelper;
+import org.codehaus.groovy.ast.expr.AttributeExpression;
 import org.codehaus.groovy.ast.expr.BinaryExpression;
 import org.codehaus.groovy.ast.expr.ClassExpression;
 import org.codehaus.groovy.ast.expr.ConstantExpression;
@@ -217,32 +218,58 @@ public class GroovyASTUtils {
      * The member a property read reaches, or null, as Groovy reads it at run time, in dynamic code and in static code
      * that keeps the read: a property (a class file's too), else a getter, else a field. A read through {@code this} of
      * a field its own class declares reads the field, and a Map reads a key. A spread read, {@code l*.name}, reads each
-     * element's ({@link #getTypeOfReceiver}).
+     * element's ({@link #getTypeOfReceiver}), and so does a read through a collection that has no member of the name
+     * ({@link #readType}).
      */
     private static ASTNode readMember(PropertyExpression expression, ASTNodeVisitor astVisitor) {
-        PropertyNode property = getPropertyFromExpression(expression, astVisitor);
+        ClassNode receiver = getTypeOfReceiver(expression.getObjectExpression(), expression, astVisitor);
+        return memberOf(expression, readType(expression, receiver, astVisitor), astVisitor);
+    }
+
+    /** The member a property read reaches on a type, by the rule of {@link #readMember}; null for a null type. */
+    private static ASTNode memberOf(PropertyExpression expression, ClassNode receiver, ASTNodeVisitor astVisitor) {
+        String name = expression.getProperty().getText();
+        PropertyNode property = receiver == null ? null : members(() -> receiver.getProperty(name), null);
         if (property != null) {
             return property;
         }
-        FieldNode field = getFieldFromExpression(expression, astVisitor);
+        FieldNode field = receiver == null ? null : members(() -> receiver.getField(name), null);
         PropertyNode held = field == null ? null : classFileProperty(field);
         if (held != null) {
             return held;
         }
-        Expression receiver = expression.getObjectExpression();
-        if (field != null && receiver instanceof VariableExpression && ((VariableExpression) receiver).isThisExpression()
+        Expression object = expression.getObjectExpression();
+        if (field != null && object instanceof VariableExpression && ((VariableExpression) object).isThisExpression()
                 && field.getDeclaringClass().equals(getEnclosingNodeOfType(expression, ClassNode.class, astVisitor))) {
             return field;
         }
-        MethodNode getter = getter(expression, astVisitor);
+        MethodNode getter = getter(expression, receiver, astVisitor);
         return getter != null ? getter : field;
     }
 
     /**
-     * The getter a property read calls, or null: {@code getName} or {@code isName}, a static one through a class name.
-     * A Map reads a key instead.
+     * The type whose member a property read reaches: its receiver's, or each element's when the receiver is a
+     * collection or an array with no member of the name. Groovy reads {@code l.name} as {@code l*.name} then: at run time
+     * in dynamic code, and static code makes it a spread read through a list. An array has its {@code length}, a Map is
+     * no collection, and {@code l.@name} reads no element's field.
      */
-    private static MethodNode getter(PropertyExpression expression, ASTNodeVisitor astVisitor) {
+    private static ClassNode readType(PropertyExpression expression, ClassNode receiver, ASTNodeVisitor astVisitor) {
+        String name = expression.getPropertyAsString();
+        ClassNode collection = ClassHelper.make(java.util.Collection.class);
+        if (receiver == null || expression.isSpreadSafe() || expression instanceof AttributeExpression
+                || (receiver.isArray() ? "length".equals(name) : !members(() -> receiver.equals(collection) || receiver.implementsInterface(collection), false))
+                || memberOf(expression, receiver, astVisitor) != null) {
+            return receiver;
+        }
+        ClassNode element = elementType(receiver);
+        return element != null ? element : receiver;
+    }
+
+    /**
+     * The getter a property read calls on its receiver's type, or null: {@code getName} or {@code isName}, a static one
+     * through a class name. A Map reads a key instead.
+     */
+    private static MethodNode getter(PropertyExpression expression, ClassNode receiver, ASTNodeVisitor astVisitor) {
         String name = expression.getPropertyAsString();
         if (name == null || name.isEmpty()) {
             return null;
@@ -250,7 +277,6 @@ public class GroovyASTUtils {
         if ("class".equals(name)) {
             return classGetter(expression, astVisitor);
         }
-        ClassNode receiver = getTypeOfReceiver(expression.getObjectExpression(), expression, astVisitor);
         if (receiver == null || isMap(receiver)) {
             return null;
         }
@@ -494,22 +520,6 @@ public class GroovyASTUtils {
         return node;
     }
 
-    public static PropertyNode getPropertyFromExpression(PropertyExpression node, ASTNodeVisitor astVisitor) {
-        ClassNode classNode = getTypeOfReceiver(node.getObjectExpression(), node, astVisitor);
-        if (classNode != null) {
-            return members(() -> classNode.getProperty(node.getProperty().getText()), null);
-        }
-        return null;
-    }
-
-    public static FieldNode getFieldFromExpression(PropertyExpression node, ASTNodeVisitor astVisitor) {
-        ClassNode classNode = getTypeOfReceiver(node.getObjectExpression(), node, astVisitor);
-        if (classNode != null) {
-            return members(() -> classNode.getField(node.getProperty().getText()), null);
-        }
-        return null;
-    }
-
     public static ClassNode getTypeOfReceiver(Expression receiver, ASTNode expression, ASTNodeVisitor astVisitor) {
         if (receiver instanceof VariableExpression && ((VariableExpression) receiver).isThisExpression()) {
             ClassNode enclosingClass = (ClassNode) getEnclosingNodeOfType(expression, ClassNode.class, astVisitor);
@@ -571,10 +581,13 @@ public class GroovyASTUtils {
             return node instanceof MethodCallExpression && ((MethodCallExpression) node).isSpreadSafe() ? listOf(type) : type;
         } else if (node instanceof PropertyExpression) {
             PropertyExpression expression = (PropertyExpression) node;
-            ASTNode member = readMember(expression, astVisitor);
+            ClassNode receiver = getTypeOfReceiver(expression.getObjectExpression(), expression, astVisitor);
+            ClassNode read = readType(expression, receiver, astVisitor);
+            ASTNode member = memberOf(expression, read, astVisitor);
             ClassNode type = member instanceof MethodNode ? ((MethodNode) member).getReturnType()
                     : member != null ? getTypeOfNode(member, astVisitor) : expression.getType();
-            return expression.isSpreadSafe() && type != null ? listOf(type) : type;
+            // a spread read, l*.name, or a read of each element's, l.name: a list
+            return (expression.isSpreadSafe() || read != receiver) && type != null ? listOf(type) : type;
         } else if (node instanceof Variable) {
             Variable var = (Variable) node;
             if (var.getName().equals("this")) {

@@ -1509,6 +1509,67 @@ class GroovyAnalyzerTest {
   }
 
   /**
+   * A read through a collection or an array of a name its class has no member of, {@code l.plain}: Groovy reads each
+   * element's, as for {@code l*.plain}, in dynamic code at run time, and static code makes it a spread read through a
+   * list. A member of the list wins ({@code l.empty} is {@code isEmpty()}), an array keeps its {@code length}, a Map
+   * reads a key, and an {@code Iterable} that is no collection reads nothing.
+   */
+  @Test
+  void aReadThroughACollectionReachesEachElementsMember() {
+    String path = tmp.resolve("A.groovy").toString();
+    String type = "class A {\n  int plain\n  String own\n  String getOwn() { own }\n  String getOnly() { 'o' }\n"
+        + "  public String pub = 'q'\n  String getPub() { pub }\n  boolean empty\n  String length\n}\n";
+    String run = "    [l.plain, l?.own, l.only, l.pub, ss.bytes, l.empty, l.class, m.plain, l.plain.size()]";
+    Map<String, String> expected = new java.util.LinkedHashMap<>();
+    expected.put("l.plain", "int plain @2");
+    expected.put("l?.own", "String own @3");
+    expected.put("l.only", "String getOnly() @5");
+    expected.put("l.pub", "String getPub() @7");
+    expected.put("ss.bytes", "public byte[] getBytes()");
+    expected.put("l.empty", "public boolean isEmpty()");
+    expected.put("l.class", "public final Class<?> getClass()");
+    expected.put("m.plain", null);
+    expected.put("size", "public int size()");
+    for (String mode : List.of("// dynamic", "@groovy.transform.CompileStatic")) {
+      String text = mode + "\n" + type + mode + "\nclass B {\n  def run(List<A> l, List<String> ss, Map<String, A> m) {\n" + run + "\n  }\n}\n";
+      assertEquals(List.of(), errors(compile(path, text)), mode);
+      assertEquals(expected, hoversWithDefinitions(path, 14, run, expected.keySet()), mode);
+    }
+    // static code rejects these; dynamic code reads each element's of a set or an array
+    String dynamic = "    [s.plain, arr.plain, arr.length, iter.plain]";
+    Map<String, String> each = new java.util.LinkedHashMap<>();
+    each.put("s.plain", "int plain @2");
+    each.put("arr.plain", "int plain @2");
+    each.put("arr.length", null);
+    each.put("iter.plain", null);
+    String text = "// dynamic\n" + type + "class B {\n  def run(Set<A> s, A[] arr, Iterable<A> iter) {\n" + dynamic + "\n  }\n}\n";
+    assertEquals(List.of(), errors(compile(path, text)));
+    assertEquals(each, hoversWithDefinitions(path, 13, dynamic, each.keySet()));
+
+    // completion after the read offers a list's members; after a prefix, the list's own
+    String template = "class C {\n  int plain\n  def run(List<C> l) {\n    %s\n  }\n}\n";
+    List<String> ofList = labels(complete(path, String.format(template, "l.plain."), 3, 12));
+    assertTrue(ofList.contains("subList") && !ofList.contains("intValue"), ofList.toString());
+    List<String> prefixed = labels(complete(path, String.format(template, "l.si"), 3, 8));
+    assertTrue(prefixed.contains("size"), prefixed.toString());
+  }
+
+  /** Hover at the last character of each needle in a line: its label, and the line of its definition in the file. */
+  private Map<String, String> hoversWithDefinitions(String path, int line, String written, java.util.Collection<String> needles) {
+    Map<String, String> found = new java.util.LinkedHashMap<>();
+    for (String needle : needles) {
+      int column = written.indexOf(needle) + needle.length() - 1;
+      String hover = analyzer.hover(path, line, column);
+      Location definition = analyzer.definition(path, line, column);
+      String shown = hover == null ? null
+          : java.util.Arrays.stream(hover.split("\n")).skip(1).filter(l -> !l.startsWith("package ")).findFirst().orElse(null);
+      boolean inFile = definition != null && definition.path.endsWith("A.groovy");
+      found.put(needle, shown == null ? null : inFile ? shown + " @" + definition.range.startLine : shown);
+    }
+    return found;
+  }
+
+  /**
    * A call by name of an accessor that Groovy generates for a property, {@code a.getPlain()}: the class compiled from
    * source has no such method yet. Hover shows the accessor and definition goes to the property, in dynamic and static
    * code, as for a class file. The call is typed by the accessor. An accessor the class declares, and a call that leaves
