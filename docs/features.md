@@ -171,7 +171,7 @@ If different renders give a key different types, the key stays untyped. Layouts 
 ### Page variables
 
 - A variable from `g:set var` is typed by its `value`. Go to definition takes you to the `var` attribute.
-- A variable from `g:each var` is typed by the elements of its `in` collection, when the collection's type names them, as `List<Book>` or an array does. The same applies to `it` in a `g:each` without `var`. `status` is an `int`.
+- A variable from `g:each var` is typed by the elements of its `in` collection, when the collection's type names them, as `List<Book>` or an array does. Over a map, the variable is a `Map.Entry`, so hover on `entry.key` shows `getKey()`. The same applies to `it` in a `g:each` without `var`. `status` is an `int`.
 
 ### Tags called as methods
 
@@ -276,6 +276,8 @@ A Groovy class in a jar keeps no record of its properties. Groovy compiles each 
 A call of a getter or setter that Groovy generates, such as `book.getTitle()`, shows that accessor with the property's doc comment, and go to definition takes you to the property. This works for a class in a jar and for one in your sources.
 
 A spread read, such as `books*.title` for a `List<Book>`, shows what `book.title` shows for each element, and completion after `books*.` offers `Book`'s members. A read without the star, `books.title`, shows the same, because Groovy reads each element's property when the list has no member of that name. A member of the list, such as `books.empty` or Groovy's `books.indices`, shows the list's. Groovy reads through each inner list the same way, so for a `List<List<Book>>`, `shelves.title` and `shelves*.title` show `Book`'s `title`.
+
+A spread over a map goes through its entries. So for a `Map<String, Book>`, `byIsbn*.key` and `byIsbn*.value` show `Map.Entry`'s `getKey()` and `getValue()`, and completion after `byIsbn*.` offers the entry's members. Without the star, `byIsbn.key` reads the key `key`, as it does at run time. In checked code, hover shows only what the type checker accepts, which depends on the Groovy version. It always accepts `key` and `value`. Groovy 2.5 accepts other reads too. Groovy 5 and later accept extension getters, such as `metaClass`, and calls, such as `byIsbn*.getKey()`.
 
 A write without the star, such as `books.title = 'x'`, shows nothing in code without the type checker, because Groovy throws there at run time. In `@CompileStatic` code it shows the element's property, because the type checker makes a write through a list a spread write. The type checker accepts a read through a list only, so in checked code `bookSet.title` and `bookArray.title` show nothing. `@TypeChecked` code runs without static compilation, so a write through a list shows nothing there too.
 
