@@ -130,7 +130,8 @@ public final class Navigation {
   /**
    * A declaration's signature, parameters and documentation. The documentation is the Groovydoc on its node (Groovy 3
    * and later, the compile's sources), what GORM documents, else the comment before it in its source text (class files
-   * with a source on disk, and the compile's sources on Groovy 2.5). A method read from a class file, which names its
+   * with a source on disk, and the compile's sources on Groovy 2.5). An accessor that Groovy generates for a property of
+   * the compile's sources has the property's documentation. A method read from a class file, which names its
    * parameters {@code argN} or {@code paramN}, gets their names from that same source text.
    */
   static Described describe(ASTNode declaration, ASTNodeVisitor ast, SourceLookup lookup) {
@@ -139,11 +140,14 @@ public final class Navigation {
 
   /** The same, with the source files read so far ({@link ClassFileSource#of(ASTNode, SourceLookup, Map)}). */
   static Described describe(ASTNode declaration, ASTNodeVisitor ast, SourceLookup lookup, Map<String, ClassFileSource.Source> sources) {
-    String documentation = declaration instanceof AnnotatedNode ? GroovydocUtils.markdown((AnnotatedNode) declaration) : null;
+    // an accessor that Groovy generates for a property, called by name, a.getPlain(): the property's documentation
+    PropertyNode property = GroovyASTUtils.generatedAccessorProperty(declaration);
+    ASTNode documented = property != null ? property : declaration;
+    String documentation = documented instanceof AnnotatedNode ? GroovydocUtils.markdown((AnnotatedNode) documented) : null;
     if (documentation == null) {
       documentation = Gorm.documentation(declaration);
     }
-    ClassFileSource source = documentation == null ? ClassFileSource.of(declaration, lookup, sources) : null;
+    ClassFileSource source = documentation == null ? ClassFileSource.of(documented, lookup, sources) : null;
     if (source != null) {
       documentation = source.documentation;
     }

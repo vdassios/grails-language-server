@@ -1558,6 +1558,47 @@ class GroovyAnalyzerTest {
   }
 
   /**
+   * A call of an accessor that Groovy generates for a property of a source class: hover and signature help show the
+   * property's documentation, in dynamic and static code, as a class file's accessor does. An accessor the class
+   * declares keeps its own, even when it has none.
+   */
+  @Test
+  void aCallOfAGeneratedAccessorShowsItsPropertysDocumentation() {
+    String path = tmp.resolve("A.groovy").toString();
+    String run = "    [a.getPlain(), a.isFlag(), A.getCOUNT(), s.getPlain(), a.getOwn(), a.getBare(), a.getNodoc()]";
+    Map<String, String> expected = new java.util.LinkedHashMap<>();
+    expected.put("a.getPlain", "The plain value.");
+    expected.put("a.isFlag", "Whether it is flagged.");
+    expected.put("A.getCOUNT", "The count.");
+    expected.put("s.getPlain", "The plain value.");
+    expected.put("a.getOwn", "The own getter.");
+    expected.put("a.getBare", null);
+    expected.put("a.getNodoc", null);
+    expected.put("a.setPlain", "The plain value.");
+    expected.put("signature help", "The plain value.");
+    for (String mode : List.of("// dynamic", "@groovy.transform.CompileStatic")) {
+      String text = mode + "\nclass A {\n  String nodoc\n  /** The count. */\n  static int COUNT = 1\n  /** The plain value. */\n  int plain\n"
+          + "  /** Whether it is flagged. */\n  boolean flag\n  /** The own value. */\n  String own\n  /** The bare value. */\n  String bare\n"
+          + "  /** The own getter. */\n  String getOwn() { own }\n  String getBare() { bare }\n}\nclass Sub extends A {}\n"
+          + mode + "\nclass B {\n  def run(A a, Sub s) {\n" + run + "\n    a.setPlain(3)\n  }\n}\n";
+      assertEquals(List.of(), errors(compile(path, text)), mode);
+      Map<String, String> found = new java.util.LinkedHashMap<>();
+      for (String needle : expected.keySet()) {
+        if (needle.equals("signature help")) {
+          SignatureHelp help = analyzer.signatureHelp(new CompileRequest(path, text, lookup, () -> false), 21, run.indexOf("a.getPlain(") + 11);
+          found.put(needle, help == null || help.signatures.isEmpty() ? "no signature" : help.signatures.get(0).documentation);
+          continue;
+        }
+        boolean setter = needle.equals("a.setPlain");
+        String hover = analyzer.hover(path, setter ? 22 : 21, (setter ? "    a.setPlain(3)" : run).indexOf(needle) + needle.length() - 1);
+        int rule = hover == null ? -1 : hover.indexOf("---\n\n");
+        found.put(needle, hover == null ? "no hover" : rule < 0 ? null : hover.substring(rule + 5));
+      }
+      assertEquals(expected, found, mode);
+    }
+  }
+
+  /**
    * Groovy 2.5 parses {@code this} to one shared node, also used by the {@code previous()} and {@code next()} it
    * generates for every enum (and, in a Grails controller, by every implicit-this call in an action). Its parent in
    * the node lookup is wherever it was visited last: here the enum after the class.
