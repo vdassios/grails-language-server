@@ -1260,16 +1260,16 @@ class GroovyAnalyzerTest {
     expected.put("class ^Inner ", "class A.Inner");
     expected.put("class ^SF ", "static final class A.SF");
     expected.put("class ^P ", "private static class A.P");
-    expected.put("enum ^E2 ", "enum A.E2 extends Enum<A.E2>");
-    expected.put("enum ^SE ", "enum A.SE extends Enum<A.SE>");
+    expected.put("enum ^E2 ", "enum A.E2");
+    expected.put("enum ^SE ", "enum A.SE");
     expected.put("class ^G<", "class G<T>");
     expected.put("class ^F ", "final class F");
     expected.put("class ^Ab ", "abstract class Ab");
     expected.put("interface ^I ", "interface I");
-    expected.put("enum ^E ", "enum E extends Enum<E>");
+    expected.put("enum ^E ", "enum E");
     expected.put("AbstractMap.^SimpleEntry se", "public static class AbstractMap.SimpleEntry<K, V>");
     expected.put("Character.^UnicodeBlock ub", "public static final class Character.UnicodeBlock extends Character.Subset");
-    expected.put("Thread.^State ts", "public enum Thread.State extends Enum<Thread.State>");
+    expected.put("Thread.^State ts", "public enum Thread.State");
     expected.put("Map.^Entry me", "public interface Map.Entry<K, V>");
     expected.put("^String s", "public final class String");
     expected.put("^AbstractMap am", "public abstract class AbstractMap<K, V>");
@@ -1298,6 +1298,65 @@ class GroovyAnalyzerTest {
       line = lines.indexOf("    new AbstractMap.SimpleEntry('k', 1)");
       List<String> entries = labels(analyzer.signatureHelp(new CompileRequest(path, text, lookup, () -> false), line, 32));
       assertTrue(entries.stream().allMatch(label -> label.startsWith("public AbstractMap.SimpleEntry(")), mode + ": " + entries);
+    }
+  }
+
+  /**
+   * A class label names the class's kind as its declaration writes it: {@code enum}, {@code trait}, {@code record}
+   * (Groovy 4 and later, native or emulated), {@code @interface}, {@code interface}, or {@code class}. It shows no
+   * superclass that the kind implies ({@code Enum}, {@code Record}), and no modifier: a record is final, and a class
+   * nested in an interface in source is static.
+   */
+  @Test
+  void aClassLabelNamesItsKindAsItsDeclarationWrites() {
+    String path = tmp.resolve("A.groovy").toString();
+    boolean records = !groovy.lang.GroovySystem.getVersion().matches("[23]\\..*");
+    // each key is a text on one line, with ^ before the character hovered
+    Map<String, String> expected = new java.util.LinkedHashMap<>();
+    expected.put("enum ^E2 ", "enum A.E2");
+    expected.put("enum ^SE ", "enum A.SE");
+    expected.put("enum ^E ", "enum E");
+    expected.put("enum ^EB ", "enum EB");
+    expected.put("trait ^T ", "trait T");
+    expected.put("trait ^TI ", "trait TI");
+    expected.put("@interface ^Ann ", "@interface Ann");
+    expected.put("interface ^IE ", "interface IE");
+    expected.put("class ^InI ", "class O.InI");
+    expected.put("class ^SInI ", "class O.SInI");
+    expected.put("enum ^EnI ", "enum O.EnI");
+    expected.put("interface ^IfI ", "interface O.IfI");
+    expected.put("class ^C ", "class C");
+    expected.put("class ^S ", "class S extends C");
+    expected.put("class ^Srt ", "class Srt");
+    expected.put("Thread.^State ts", "public enum Thread.State");
+    expected.put("^Deprecated d", "public @interface Deprecated");
+    // a class file's node doesn't know its outer class, so it shows static as compiled, as Javadoc does
+    expected.put("HttpResponse.^BodyHandlers bh", "public static class HttpResponse.BodyHandlers");
+    if (records) {
+      expected.put("record ^NR(", "record A.NR");
+      expected.put("record ^R(", "record R");
+      expected.put("record ^RI(", "record RI");
+    }
+    for (String mode : List.of("// dynamic", "@groovy.transform.CompileStatic")) {
+      String text = "package p\n" + mode + "\nclass A {\n  enum E2 { X }\n  static enum SE { Y }\n"
+          + (records ? "  record NR(int n) {}\n" : "") + "  def run() {\n    Thread.State ts = null\n    Deprecated d = null\n"
+          + "    java.net.http.HttpResponse.BodyHandlers bh = null\n  }\n}\nenum E implements I, Runnable {\n  Z\n  void run() {}\n}\n"
+          + "enum EB {\n  A { int g() { 1 } }\n  int g() { 0 }\n}\ntrait T {}\ntrait TI implements T, I {}\n@interface Ann {}\n"
+          + "interface I {}\ninterface IE extends I, Comparable<IE> {}\n"
+          + "interface O {\n  class InI {}\n  static class SInI {}\n  enum EnI { V }\n  interface IfI {}\n}\n"
+          + "class C implements I, Comparable<C> {\n  int compareTo(C o) { 0 }\n}\nclass S extends C implements Serializable {}\n"
+          + "@groovy.transform.Sortable class Srt { int a }\n" + (records ? "record R(int a) {}\nrecord RI(int a) implements I {}\n" : "");
+      assertEquals(List.of(), errors(compile(path, text)), mode);
+      List<String> lines = List.of(text.split("\n"));
+      Map<String, String> found = new java.util.LinkedHashMap<>();
+      for (Map.Entry<String, String> e : expected.entrySet()) {
+        String needle = e.getKey().replace("^", "");
+        String at = lines.stream().filter(l -> l.contains(needle)).findFirst().orElseThrow();
+        String hover = analyzer.hover(path, lines.indexOf(at), at.indexOf(needle) + e.getKey().indexOf('^'));
+        // a class's label comes after its package
+        found.put(e.getKey(), hover == null ? null : List.of(hover.split("\n")).stream().skip(1).filter(l -> !l.startsWith("package ")).findFirst().orElse(null));
+      }
+      assertEquals(expected, found, mode);
     }
   }
 

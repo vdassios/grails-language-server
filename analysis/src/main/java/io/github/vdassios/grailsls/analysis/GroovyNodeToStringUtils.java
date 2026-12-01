@@ -34,9 +34,13 @@ import org.codehaus.groovy.ast.Parameter;
 import org.codehaus.groovy.ast.PropertyNode;
 import org.codehaus.groovy.ast.Variable;
 import org.codehaus.groovy.transform.stc.ExtensionMethodNode;
+import org.codehaus.groovy.transform.trait.Traits;
 
 public class GroovyNodeToStringUtils {
 	private static final String JAVA_OBJECT = "java.lang.Object";
+	private static final String JAVA_RECORD = "java.lang.Record";
+	/** The node metadata key under which Groovy's parser (4 and later) keeps a record's header. */
+	private static final String RECORD_HEADER = "_RECORD_HEADER";
 	/** The words a method declaration can start with, before its return type. */
 	private static final Set<String> MODIFIERS = Set.of("public", "protected", "private", "static", "final", "abstract",
 			"synchronized", "native", "strictfp", "default", "def");
@@ -52,27 +56,6 @@ public class GroovyNodeToStringUtils {
 		// Groovy marks a class that writes no visibility synthetic public
 		int modifiers = classNode.getModifiers();
 		appendVisibility(builder, modifiers, !classNode.isSyntheticPublic());
-		// an interface is abstract, a nested interface or enum is static, and an enum is final when no constant has a body
-		boolean implied = classNode.isInterface() || classNode.isEnum();
-		if (Modifier.isAbstract(modifiers) && !implied) {
-			builder.append("abstract ");
-		}
-		if (Modifier.isStatic(modifiers) && !implied) {
-			builder.append("static ");
-		}
-		if (Modifier.isFinal(modifiers) && !implied) {
-			builder.append("final ");
-		}
-		if (classNode.isInterface()) {
-			builder.append("interface ");
-		} else if (classNode.isEnum()) {
-			builder.append("enum ");
-		} else {
-			builder.append("class ");
-		}
-		builder.append(sourceName(classNode.getNameWithoutPackage()));
-		appendGenerics(builder, classNode.redirect().getGenericsTypes(), true);
-
 		ClassNode superClass = null;
 		try {
 			// unlike getSuperClass(), keeps the type arguments it is extended with
@@ -80,11 +63,57 @@ public class GroovyNodeToStringUtils {
 		} catch (NoClassDefFoundError e) {
 			// this is fine, we'll just treat it as null
 		}
-		if (superClass != null && !superClass.getName().equals(JAVA_OBJECT)) {
+		String kind = kind(classNode, superClass);
+		// every kind but a class implies its modifiers: an interface (a trait and an annotation type too) is abstract, an
+		// enum is final when no constant has a body, a record is final, and a nested interface, enum, or record is
+		// static. A class nested in an interface is static too; a class file's node doesn't know its outer class.
+		boolean plain = kind.equals("class");
+		ClassNode outer = classNode.getOuterClass();
+		if (Modifier.isAbstract(modifiers) && plain) {
+			builder.append("abstract ");
+		}
+		if (Modifier.isStatic(modifiers) && plain && (outer == null || !outer.isInterface())) {
+			builder.append("static ");
+		}
+		if (Modifier.isFinal(modifiers) && plain) {
+			builder.append("final ");
+		}
+		builder.append(kind).append(" ");
+		builder.append(sourceName(classNode.getNameWithoutPackage()));
+		appendGenerics(builder, classNode.redirect().getGenericsTypes(), true);
+
+		// an enum extends Enum, and a record Record, though its declaration doesn't write it
+		if (plain && superClass != null && !superClass.getName().equals(JAVA_OBJECT)) {
 			builder.append(" extends ");
 			builder.append(typeToString(superClass));
 		}
 		return builder.toString();
+	}
+
+	/**
+	 * The word a class's declaration starts with: {@code @interface}, {@code trait}, {@code interface}, {@code enum},
+	 * {@code record}, or {@code class}. A record extends {@code java.lang.Record}, as Groovy's {@code isRecord()} (4 and
+	 * later) has it, except when Groovy emulates the record for a target before Java 16: then only the header that
+	 * Groovy's parser keeps tells it from a class.
+	 */
+	private static String kind(ClassNode classNode, ClassNode superClass) {
+		if (classNode.isAnnotationDefinition()) {
+			return "@interface";
+		}
+		if (GroovyASTUtils.members(() -> Traits.isTrait(classNode), false)) {
+			return "trait";
+		}
+		if (classNode.isInterface()) {
+			return "interface";
+		}
+		if (classNode.isEnum()) {
+			return "enum";
+		}
+		if (superClass != null && superClass.getName().equals(JAVA_RECORD)
+				|| classNode.redirect().getNodeMetaData(RECORD_HEADER) != null) {
+			return "record";
+		}
+		return "class";
 	}
 
 	public static String constructorToString(ConstructorNode constructorNode, ASTNodeVisitor ast) {
