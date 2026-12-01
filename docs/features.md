@@ -275,7 +275,7 @@ A Groovy class in a jar keeps no record of its properties. Groovy compiles each 
 
 A call of a getter or setter that Groovy generates, such as `book.getTitle()`, shows that accessor with the property's doc comment, and go to definition takes you to the property. This works for a class in a jar and for one in your sources.
 
-A spread read, such as `books*.title` for a `List<Book>`, shows what `book.title` shows for each element, and completion after `books*.` offers `Book`'s members. A read without the star, `books.title`, shows the same, because Groovy reads each element's property when the list has no member of that name. A member of the list, such as `books.empty` or Groovy's `books.indices`, shows the list's.
+A spread read, such as `books*.title` for a `List<Book>`, shows what `book.title` shows for each element, and completion after `books*.` offers `Book`'s members. A read without the star, `books.title`, shows the same, because Groovy reads each element's property when the list has no member of that name. A member of the list, such as `books.empty` or Groovy's `books.indices`, shows the list's. Groovy reads through each inner list the same way, so for a `List<List<Book>>`, `shelves.title` and `shelves*.title` show `Book`'s `title`.
 
 A write without the star, such as `books.title = 'x'`, shows nothing in code without the type checker, because Groovy throws there at run time. In `@CompileStatic` code it shows the element's property, because the type checker makes a write through a list a spread write. The type checker accepts a read through a list only, so in checked code `bookSet.title` and `bookArray.title` show nothing. `@TypeChecked` code runs without static compilation, so a write through a list shows nothing there too.
 
