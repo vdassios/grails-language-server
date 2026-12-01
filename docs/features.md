@@ -279,6 +279,8 @@ A spread read, such as `books*.title` for a `List<Book>`, shows what `book.title
 
 Hover on a constructor call of a class from a jar or the JDK, such as `new File(path)`, shows the constructor that the call reaches, with its doc comment. Go to definition takes you to that constructor in the source. A constructor that the source doesn't write, such as Java's default constructor, takes you to the class.
 
+In a constructor, hover and go to definition on `super(...)` show the superclass's constructor that its arguments choose, and on `this(...)` the class's own, in dynamic code as in static code. Signature help inside them lists those constructors, a protected one of the superclass too.
+
 ### Doc comments
 
 Hover, completion item details, and signature help show the declaration's doc comment: the `/** */` comment right before it, with only annotations and modifiers between them. A declaration without one shows no doc comment, even right after a documented one. Groovy 2.5 does not keep comments on its syntax tree, and later versions miss some, such as a comment on the same line as its declaration. For those, the server reads the comment from the text that the file was compiled from. An anonymous class has no name to find in that text, so the server reads no doc comment there for it or its members.
