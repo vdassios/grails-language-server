@@ -1695,6 +1695,39 @@ class GroovyAnalyzerTest {
   }
 
   /**
+   * Groovy 3 and later attach an enum's first constant's doc comment to the first member after the constants too, when
+   * that member has none: a field, a method, or a nested class, with or without a {@code ;} after the constants (which
+   * Groovy 2.5 needs before a nested class). Hover shows no documentation for it. A member whose own comment reads the
+   * same as the first constant's keeps it.
+   */
+  @Test
+  void theFirstMemberAfterAnEnumsConstantsShowsNoConstantsDocumentation() {
+    String path = tmp.resolve("A.groovy").toString();
+    String run = "    [E.ONE, E.F, K.ONE.count(), N.Inner, G.F]";
+    Map<String, String> expected = new java.util.LinkedHashMap<>();
+    expected.put("E.ONE", "The first.");
+    expected.put("E.F", null);
+    expected.put("K.ONE.count", null);
+    expected.put("N.Inner", null);
+    expected.put("G.F", "Same.");
+    for (String mode : List.of("// dynamic", "@groovy.transform.CompileStatic")) {
+      String text = mode + "\nenum E {\n  /** The first. */\n  ONE,\n  TWO\n\n  static final int F = 1\n}\n"
+          + "enum K {\n  /** K one. */\n  ONE\n  int count() { 1 }\n}\n"
+          + "enum N {\n  /** N one. */\n  ONE;\n  static class Inner {}\n}\n"
+          + "enum G {\n  /** Same. */\n  ONE\n  /** Same. */\n  static final int F = 1\n}\n"
+          + mode + "\nclass B {\n  def run() {\n" + run + "\n  }\n}\n";
+      assertEquals(List.of(), errors(compile(path, text)), mode);
+      Map<String, String> found = new java.util.LinkedHashMap<>();
+      for (String needle : expected.keySet()) {
+        String hover = analyzer.hover(path, 27, run.indexOf(needle) + needle.length() - 1);
+        int rule = hover == null ? -1 : hover.indexOf("---\n\n");
+        found.put(needle, hover == null ? "no hover" : rule < 0 ? null : hover.substring(rule + 5));
+      }
+      assertEquals(expected, found, mode);
+    }
+  }
+
+  /**
    * An anonymous class has no name to find in the source text, so its declaration and its members' are looked up as
    * its enclosing class's: they show no documentation, not the enclosing class's comment.
    */

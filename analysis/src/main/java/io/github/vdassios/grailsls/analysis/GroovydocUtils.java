@@ -22,6 +22,9 @@ package io.github.vdassios.grailsls.analysis;
 import java.lang.reflect.Method;
 
 import org.codehaus.groovy.ast.AnnotatedNode;
+import org.codehaus.groovy.ast.ClassNode;
+import org.codehaus.groovy.ast.FieldNode;
+import org.codehaus.groovy.ast.PropertyNode;
 
 public class GroovydocUtils {
 	/**
@@ -29,11 +32,35 @@ public class GroovydocUtils {
 	 * Groovy 3 on ({@code AnnotatedNode.getGroovydoc()}). This layer is compiled against Groovy 2.5 and runs on the
 	 * project's Groovy, so it is read reflectively: on Groovy 2.5 the result is always null. So is it when the parser
 	 * read an emoji in the comment as {@link StringReaderSourceWithURI#REPLACEMENT}: the comment is then read from the
-	 * source text instead.
+	 * source text instead. So is it, too, when the parser gave a member of an enum its first constant's comment.
 	 */
 	public static String markdown(AnnotatedNode node) {
 		String content = groovydocContent(node);
-		return content == null || content.contains(StringReaderSourceWithURI.REPLACEMENT) ? null : Javadoc.markdown(content);
+		return content == null || content.contains(StringReaderSourceWithURI.REPLACEMENT) || firstConstants(node, content) ? null
+				: Javadoc.markdown(content);
+	}
+
+	/**
+	 * Whether a node that is no enum constant has the comment of its enum's first constant. Groovy 3 and later attach that
+	 * comment to the first member after the constants (a field, property, method, constructor, or nested class) too, when
+	 * the member has none of its own. One whose own comment reads the same is then read from the source text, which finds
+	 * its own.
+	 */
+	private static boolean firstConstants(AnnotatedNode node, String content) {
+		if (node instanceof FieldNode && ((FieldNode) node).isEnum()) {
+			return false;
+		}
+		ClassNode owner = node instanceof ClassNode ? ((ClassNode) node).getOuterClass()
+				: node instanceof PropertyNode ? ((PropertyNode) node).getField().getDeclaringClass() : node.getDeclaringClass();
+		if (owner == null || !owner.isEnum()) {
+			return false;
+		}
+		for (FieldNode field : owner.getFields()) {
+			if (field.isEnum()) {
+				return content.equals(groovydocContent(field));
+			}
+		}
+		return false;
 	}
 
 	private static String groovydocContent(AnnotatedNode node) {
