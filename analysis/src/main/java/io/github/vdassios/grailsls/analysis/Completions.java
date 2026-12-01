@@ -439,10 +439,10 @@ public final class Completions {
     if (receiver instanceof ClassExpression && type != null) {
       fromClass(type, prefix);
     } else if (type != null) {
-      // a call without a receiver (findBy| in a domain class), not a call that is the receiver (book().| after a typed dot)
+      // a call without a receiver (findBy| in a domain class's static code), not a call that is the receiver (book().| after a typed dot)
       boolean implicitThis = expression instanceof MethodCallExpression && ((MethodCallExpression) expression).isImplicitThis()
           && ((MethodCallExpression) expression).getObjectExpression() == receiver;
-      if (implicitThis && Gorm.isDomain(type)) {
+      if (implicitThis && Gorm.isDomain(type) && Gorm.finderOwner(expression, ast) != null) {
         finders(type, prefix);
       }
       Set<String> names = new HashSet<>();
@@ -799,14 +799,15 @@ public final class Completions {
   private void fromScope(ASTNode node, String prefix) {
     Set<String> names = new HashSet<>();
     ClassNode innermost = null;
+    // a domain class's static code calls its finders without a receiver
+    ClassNode finding = Gorm.finderOwner(node, ast);
     for (ASTNode current = node; current != null; current = ast.getParent(current)) {
       if (current instanceof ClassNode) {
         if (innermost == null) {
           innermost = (ClassNode) current;
         }
-        // a domain class's own code calls its finders without a receiver
-        if (Gorm.isDomain((ClassNode) current)) {
-          finders((ClassNode) current, prefix);
+        if (current == finding) {
+          finders(finding, prefix);
         }
         members((ClassNode) current, null, prefix, names);
       } else if (current instanceof MethodNode) {

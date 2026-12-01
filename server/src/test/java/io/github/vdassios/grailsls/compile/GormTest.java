@@ -495,6 +495,39 @@ abstract class GormTest {
     }
   }
 
+  /**
+   * GORM answers a finder without a receiver through the class's static methodMissing, which only static code reaches:
+   * a static method, and from Groovy 4 (Grails 7) a closure in one. A mapping block's builder takes its calls, and a
+   * static initializer runs before GORM starts.
+   */
+  @Test
+  void aFinderWithoutAReceiverIsOnlyInStaticCode() throws Exception {
+    try (Workspace workspace = workspace()) {
+      App app = app();
+      boolean closures = !app.fixture.equals("grails4");
+      Path domain = domainFile(app.domain);
+      String saved = Files.readString(domain);
+      int end = saved.lastIndexOf('}');
+      String text = saved.substring(0, end) + fill("\n    static def inStatic() {\n        def a = findByFirst('x')\n    }\n\n    def inInstance() {\n        def b = findByFirst('x')\n    }\n\n"
+          + "    static def inClosure() {\n        [1].each { def c = findByFirst('x') }\n    }\n\n    static {\n        def d = findByFirst('x')\n    }\n\n"
+          + "    static mapping = {\n        def e = findByFirst('x')\n    }\n") + saved.substring(end);
+      Map<String, Boolean> found = new TreeMap<>();
+      for (String name : List.of("a", "b", "c", "d", "e")) {
+        String hover = hover(workspace, domain, text, name + " = findByFirst", 6);
+        found.put(name, hover != null && hover.contains(fill(" findByFirst(String first)")));
+      }
+      assertEquals(Map.of("a", true, "b", false, "c", closures, "d", false, "e", false), found);
+      List<String> warnings = messages(compile(workspace, domain, text.replace(fill("findByFirst("), "findByNothing(")), Diagnostic.WARNING);
+      assertEquals(closures ? 2 : 1, warnings.size(), warnings.toString());
+      List<String> inStatic = labels(workspace, domain, text.replace(fill("a = findByFirst('x')"), "a = findBy"), "a = findBy");
+      assertTrue(inStatic.contains(fill("findByFirst")), inStatic.toString());
+      List<String> inInstance = labels(workspace, domain, text.replace(fill("b = findByFirst('x')"), "b = findBy"), "b = findBy");
+      assertFalse(inInstance.contains(fill("findByFirst")), inInstance.toString());
+      List<String> called = labels(workspace, domain, text.replace(fill("b = findByFirst('x')"), "b = findBy('x')"), "b = findBy");
+      assertFalse(called.contains(fill("findByFirst")), called.toString());
+    }
+  }
+
   /** GORM persists every property with a getter and a setter, a field or not ({@code GormMappingConfigurationStrategy}); not a getter alone. */
   @Test
   void aGetterAndSetterPairIsAFinderCondition() throws Exception {

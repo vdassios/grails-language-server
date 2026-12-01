@@ -37,6 +37,7 @@ import org.codehaus.groovy.ast.expr.TupleExpression;
 import org.codehaus.groovy.ast.expr.VariableExpression;
 import org.codehaus.groovy.control.SourceUnit;
 
+import groovy.lang.GroovySystem;
 import io.github.vdassios.grailsls.api.Diagnostic;
 import io.github.vdassios.grailsls.api.Range;
 
@@ -67,6 +68,8 @@ public final class Gorm {
   /** Key of the finder a call names, kept on the call: one method node per call, however often it is asked for. */
   private static final String FINDER_KEY = "grailsls.finder";
   private static final Object NO_FINDER = new Object();
+  /** Groovy 4 and later pass a call that a closure cannot answer to its owner's static methodMissing too. */
+  private static final boolean CLOSURES_REACH_STATICS = !GroovySystem.getVersion().matches("[23]\\..*");
 
   private Gorm() {}
 
@@ -321,10 +324,10 @@ public final class Gorm {
   }
 
   /**
-   * The finder a call names: a static call on a domain class, or one without a receiver inside it, of a name with a
-   * finder prefix that the class does not declare. Null for every other call.
+   * The finder a call names: a static call on a domain class, or one without a receiver in its static code, of a name
+   * with a finder prefix that the class does not declare. Null for every other call.
    *
-   * @param enclosing the class the call is in
+   * @param enclosing the domain class whose finders a call without a receiver reaches ({@link #finderOwner}), or null
    */
   public static Finder finder(MethodCallExpression call, ClassNode enclosing) {
     Object kept = call.getNodeMetaData(FINDER_KEY);
@@ -363,7 +366,49 @@ public final class Gorm {
   }
 
   public static Finder finder(MethodCallExpression call, ASTNodeVisitor ast) {
-    return finder(call, (ClassNode) GroovyASTUtils.getEnclosingNodeOfType(call, ClassNode.class, ast));
+    return finder(call, call.isImplicitThis() ? finderOwner(call, ast) : null);
+  }
+
+  /**
+   * The domain class whose finders a call without a receiver at a node reaches, or null: the class around code that
+   * {@link #reachesFinders reaches them}.
+   */
+  static ClassNode finderOwner(ASTNode node, ASTNodeVisitor ast) {
+    ASTNode member = null;
+    boolean closure = false;
+    for (ASTNode current = ast.getParent(node); current != null; current = ast.getParent(current)) {
+      if (current instanceof ClassNode) {
+        return member != null && reachesFinders(member, closure) && isDomain((ClassNode) current) ? (ClassNode) current : null;
+      }
+      if (member != null) {
+        continue;
+      }
+      if (current instanceof ClosureExpression) {
+        closure = true;
+      } else if (current instanceof MethodNode || current instanceof FieldNode || current instanceof PropertyNode) {
+        member = current;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Whether code in a member of a domain class reaches its finders without a receiver. GORM answers them through the
+   * class's static methodMissing, which only static code reaches: a static method, and from Groovy 4 a closure in one
+   * or in a static field. The closures of a {@code constraints} or {@code mapping} block go to their builder, and a
+   * static initializer runs before GORM starts.
+   *
+   * @param closure whether the code is in a closure of the member
+   */
+  private static boolean reachesFinders(ASTNode member, boolean closure) {
+    if (closure && !CLOSURES_REACH_STATICS) {
+      return false;
+    }
+    if (member instanceof MethodNode) {
+      return ((MethodNode) member).isStatic() && !((MethodNode) member).isStaticConstructor();
+    }
+    Variable field = (Variable) member;
+    return closure && Modifier.isStatic(field.getModifiers()) && !PROPERTY_BLOCKS.contains(field.getName());
   }
 
   /** The words of the finder a method stands for, as hover documentation; null for any other method. */
@@ -386,13 +431,52 @@ public final class Gorm {
           return null;
         }
 
+        /** The method, field or property being visited, and how deep in its closures: as {@link #finderOwner} reads them. */
+        private ASTNode member;
+        private int closures;
+
+        @Override
+        protected void visitConstructorOrMethod(MethodNode node, boolean isConstructor) {
+          visitMember(node, () -> super.visitConstructorOrMethod(node, isConstructor));
+        }
+
+        @Override
+        public void visitField(FieldNode node) {
+          visitMember(node, () -> super.visitField(node));
+        }
+
+        @Override
+        public void visitProperty(PropertyNode node) {
+          visitMember(node, () -> super.visitProperty(node));
+        }
+
+        private void visitMember(ASTNode node, Runnable visit) {
+          member = node;
+          try {
+            visit.run();
+          } finally {
+            member = null;
+          }
+        }
+
+        @Override
+        public void visitClosureExpression(ClosureExpression closure) {
+          closures++;
+          try {
+            super.visitClosureExpression(closure);
+          } finally {
+            closures--;
+          }
+        }
+
         @Override
         public void visitMethodCallExpression(MethodCallExpression call) {
           super.visitMethodCallExpression(call);
           Expression name = call.getMethod();
           Finder finder;
           try {
-            finder = name.getLineNumber() > 0 ? finder(call, type) : null;
+            ClassNode owner = member != null && reachesFinders(member, closures > 0) ? type : null;
+            finder = name.getLineNumber() > 0 ? finder(call, owner) : null;
           } catch (GroovyBugError | RuntimeException | LinkageError e) {
             // a class this call needs cannot be loaded: no warning for it, and the others still come
             return;
