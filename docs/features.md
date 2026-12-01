@@ -268,6 +268,10 @@ A call of a getter or setter that Groovy generates, such as `book.getTitle()`, s
 
 A spread read, such as `books*.title` for a `List<Book>`, shows what `book.title` shows for each element, and completion after `books*.` offers `Book`'s members.
 
+### Constructors
+
+Hover on a constructor call of a class from a jar or the JDK, such as `new File(path)`, shows the constructor that the call reaches, with its doc comment. Go to definition takes you to that constructor in the source. A constructor that the source doesn't write, such as Java's default constructor, takes you to the class.
+
 ### Doc comments
 
 Hover, completion item details, and signature help show the declaration's doc comment. Groovy 2.5 does not keep comments on its syntax tree. So for your project's own sources on Groovy 2.5, the server reads the comment from the text that the file was compiled from.
