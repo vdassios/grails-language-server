@@ -405,15 +405,23 @@ class GroovyAnalyzerTest {
 
   @Test
   void keptCompilesHoldNoParseTree() throws IOException {
+    boolean records = !groovy.lang.GroovySystem.getVersion().matches("[23]\\..*");
     String author = write("src/lib/Author.groovy", "package lib\nclass Author {\n  String name\n  Author(String name) { this.name = name }\n"
         + "  String greet(String other) { [other].collect { String s -> s + name }.join() }\n}\n");
     index.put("lib.Author", author);
     String document = tmp.resolve("src/lib/Book.groovy").toString();
     compile(document, "package lib\nclass Book {\n  Closure sort = { a, b -> a <=> b }\n  Author author(String name) { new Author(name) }\n"
-        + "  Runnable task(int n) { new Runnable() { void run() { [n].each { int i -> i } } } }\n}\n");
+        + "  Runnable task(int n) { new Runnable() { void run() { [n].each { int i -> i } } } }\n}\n"
+        + (records ? "record Rec(int a, String b) {}\n" : ""));
     List<Parameter> parameters = new ArrayList<>();
     for (ModuleNode module : analyzer.unit(document).getAST().getModules()) {
       for (ClassNode type : module.getClasses()) {
+        // Groovy 4 and later keep a record's header, which later phases read, and its parameters held the tree too
+        Parameter[] header = type.getNodeMetaData("_RECORD_HEADER");
+        assertEquals(type.getName().equals("lib.Rec"), header != null, type.getName());
+        if (header != null) {
+          parameters.addAll(List.of(header));
+        }
         new ClassCodeVisitorSupport() {
           @Override
           protected SourceUnit getSourceUnit() {

@@ -13,9 +13,10 @@ import org.codehaus.groovy.control.customizers.CompilationCustomizer;
 /**
  * Drops the parse tree Groovy 4 and 5 leave on the AST. Their parser stores on every parameter of a method,
  * constructor, closure or lambda its parse tree context (whose parents reach the root of the file's tree) and a
- * modifier manager (which holds the parser and its tokens), and on a record its header's parameters; only the parser
- * reads them, while it builds the AST. Kept, they hold every parsed file's tree for as long as its AST lives: a compile
- * that pulls in a thousand sources kept a thousand trees. Groovy 2.5 and 3 store neither.
+ * modifier manager (which holds the parser and its tokens), and the same on each parameter of a record's header, which
+ * it keeps on the record; only the parser reads them, while it builds the AST. Kept, they hold every parsed file's tree
+ * for as long as its AST lives: a compile that pulls in a thousand sources kept a thousand trees. Groovy 2.5 and 3
+ * store neither.
  */
 final class ParseTreeRemover extends CompilationCustomizer {
   ParseTreeRemover() {
@@ -24,7 +25,8 @@ final class ParseTreeRemover extends CompilationCustomizer {
 
   @Override
   public void call(SourceUnit source, GeneratorContext context, ClassNode classNode) {
-    classNode.removeNodeMetaData("_RECORD_HEADER");
+    // later phases read the header itself, to tell a record from a class, so keep it and drop only its parameters' trees
+    remove(classNode.getNodeMetaData("_RECORD_HEADER"));
     new ClassCodeVisitorSupport() {
       @Override
       protected SourceUnit getSourceUnit() {
