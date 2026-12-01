@@ -50,9 +50,18 @@ public class GroovyNodeToStringUtils {
 			builder.append("\n");
 		}
 		// Groovy marks a class that writes no visibility synthetic public
-		appendVisibility(builder, classNode.getModifiers(), !classNode.isSyntheticPublic());
-		if (classNode.isAbstract()) {
+		int modifiers = classNode.getModifiers();
+		appendVisibility(builder, modifiers, !classNode.isSyntheticPublic());
+		// an interface is abstract, a nested interface or enum is static, and an enum is final when no constant has a body
+		boolean implied = classNode.isInterface() || classNode.isEnum();
+		if (Modifier.isAbstract(modifiers) && !implied) {
 			builder.append("abstract ");
+		}
+		if (Modifier.isStatic(modifiers) && !implied) {
+			builder.append("static ");
+		}
+		if (Modifier.isFinal(modifiers) && !implied) {
+			builder.append("final ");
 		}
 		if (classNode.isInterface()) {
 			builder.append("interface ");
@@ -85,7 +94,8 @@ public class GroovyNodeToStringUtils {
 	private static String constructorToString(ConstructorNode constructorNode, ASTNodeVisitor ast, List<String> names) {
 		StringBuilder builder = new StringBuilder();
 		appendVisibility(builder, constructorNode.getModifiers(), writesPublic(constructorNode));
-		builder.append(sourceName(constructorNode.getDeclaringClass().getName()));
+		// named as a class label names its class
+		builder.append(sourceName(constructorNode.getDeclaringClass().getNameWithoutPackage()));
 		builder.append("(");
 		builder.append(parametersToString(constructorNode.getParameters(), ast, names));
 		builder.append(")");

@@ -790,13 +790,13 @@ class GroovyAnalyzerTest {
     for (String text : List.of(body, "@groovy.transform.CompileStatic " + body)) {
       String where = text == body ? "dynamic" : "static";
       assertEquals(List.of(), errors(compile(path, text)), where);
-      assertEquals("public java.io.File(String pathname)\n```\n\n---\n\nA file of a path.", analyzer.hover(path, 2, 10).split("\n", 2)[1], where);
+      assertEquals("public File(String pathname)\n```\n\n---\n\nA file of a path.", analyzer.hover(path, 2, 10).split("\n", 2)[1], where);
       assertEquals(file + ":5:9", location(analyzer.definition(path, 2, 10)), where);
-      assertEquals("public java.io.File(File parent, String child)\n```\n\n---\n\nA file in a folder.", analyzer.hover(path, 2, 25).split("\n", 2)[1], where);
+      assertEquals("public File(File parent, String child)\n```\n\n---\n\nA file in a folder.", analyzer.hover(path, 2, 25).split("\n", 2)[1], where);
       assertEquals(file + ":7:9", location(analyzer.definition(path, 2, 25)), where);
-      assertEquals("public java.lang.Object()\n```", analyzer.hover(path, 2, 43).split("\n", 2)[1], where);
+      assertEquals("public Object()\n```", analyzer.hover(path, 2, 43).split("\n", 2)[1], where);
       assertEquals(object + ":3:13", location(analyzer.definition(path, 2, 43)), where);
-      assertEquals("public java.lang.StringBuilder()\n```", analyzer.hover(path, 2, 57).split("\n", 2)[1], where);
+      assertEquals("public StringBuilder()\n```", analyzer.hover(path, 2, 57).split("\n", 2)[1], where);
       assertNull(analyzer.definition(path, 2, 57), where);
     }
   }
@@ -1080,12 +1080,12 @@ class GroovyAnalyzerTest {
     assertEquals("Map.Entry<String, Integer> first(Map<String, Integer> map)", signature.apply(new int[] { 8, 30 }));
     assertEquals("A.Outer.In<Integer> deep", signature.apply(new int[] { 9, 23 }));
     assertEquals("A.Outer.In<T> self(Map.Entry<String, T> entry)", signature.apply(new int[] { 10, 10 }));
-    assertEquals("class A.Outer.In<T>", analyzer.hover(path, 4, 18).split("\n")[2], "the class, after its package");
+    assertEquals("static class A.Outer.In<T>", analyzer.hover(path, 4, 18).split("\n")[2], "the class, after its package");
     assertEquals("AbstractMap.SimpleEntry<String, Integer> simple", signature.apply(new int[] { 11, 9 }));
     assertEquals("A$1 anon", signature.apply(new int[] { 12, 9 }));
     SignatureHelp help = analyzer.signatureHelp(new CompileRequest(path, text, lookup, () -> false), 11, 62);
     List<String> labels = help.signatures.stream().map(s -> s.label).collect(Collectors.toList());
-    assertTrue(labels.stream().anyMatch(label -> label.startsWith("public java.util.AbstractMap.SimpleEntry(Map.Entry<?, ?> ")), labels.toString());
+    assertTrue(labels.stream().anyMatch(label -> label.startsWith("public AbstractMap.SimpleEntry(Map.Entry<?, ?> ")), labels.toString());
     CompletionList list = complete(path, text, 13, 8);
     Completion entrySet = list.items.stream().filter(c -> c.label.equals("entrySet")).findFirst().orElseThrow();
     assertEquals("public Set<Map.Entry<K, V>> entrySet()", analyzer.resolveCompletion(path, entrySet.id).detail);
@@ -1150,7 +1150,7 @@ class GroovyAnalyzerTest {
     expected.put("new ^A('s')", "public A(String s)");
     expected.put("new ^A(1L)", "private A(long a)");
     expected.put("class ^A ", "class A");
-    expected.put("class ^P ", "private class A.P");
+    expected.put("class ^P ", "private static class A.P");
     expected.put("'x'.^trim(", "public String trim()");
     for (String mode : List.of("// dynamic", "@groovy.transform.CompileStatic")) {
       String text = mode + "\nclass A {\n  int n(int x) { x }\n  void v() {}\n  public int pn() { 1 }\n  public\n  int ml() { 1 }\n"
@@ -1173,7 +1173,72 @@ class GroovyAnalyzerTest {
       assertEquals(expected, found, mode);
       int line = lines.indexOf("    new StringBuilder('x')");
       SignatureHelp help = analyzer.signatureHelp(new CompileRequest(path, text, lookup, () -> false), line, 22);
-      assertTrue(labels(help).stream().anyMatch(label -> label.startsWith("public java.lang.StringBuilder(String ")), mode + ": " + labels(help));
+      assertTrue(labels(help).stream().anyMatch(label -> label.startsWith("public StringBuilder(String ")), mode + ": " + labels(help));
+    }
+  }
+
+  /**
+   * A constructor label names its class as a class label does, without its package and with a nested class after its
+   * outer class ({@code A.In}), in static and dynamic code and from a class file. An inner class that writes no
+   * constructor shows the class. A class label shows {@code abstract}, {@code static}, and {@code final}, but not those
+   * its kind implies: an interface is abstract, and a nested interface or enum is static.
+   */
+  @Test
+  void aConstructorLabelNamesItsClassAsAClassLabelDoes() {
+    String path = tmp.resolve("A.groovy").toString();
+    // each key is a text on one line, with ^ before the character hovered; a label that ends with ( is compared up to it
+    Map<String, String> expected = new java.util.LinkedHashMap<>();
+    expected.put("new ^A(1)", "A(int a)");
+    expected.put("new ^In(2)", "A.In(int x)");
+    expected.put("new A.^In(3)", "A.In(int x)");
+    expected.put("new ^Inner()", "class A.Inner");
+    expected.put("new ^G<", "G(T t)");
+    expected.put("new ^StringBuilder('x')", "public StringBuilder(");
+    expected.put("new AbstractMap.^SimpleEntry('k', 1)", "public AbstractMap.SimpleEntry(");
+    expected.put("new ^HashMap<", "public HashMap()");
+    expected.put("class ^A ", "class A");
+    expected.put("class ^In ", "static class A.In");
+    expected.put("class ^Inner ", "class A.Inner");
+    expected.put("class ^SF ", "static final class A.SF");
+    expected.put("class ^P ", "private static class A.P");
+    expected.put("enum ^E2 ", "enum A.E2 extends Enum<A.E2>");
+    expected.put("enum ^SE ", "enum A.SE extends Enum<A.SE>");
+    expected.put("class ^G<", "class G<T>");
+    expected.put("class ^F ", "final class F");
+    expected.put("class ^Ab ", "abstract class Ab");
+    expected.put("interface ^I ", "interface I");
+    expected.put("enum ^E ", "enum E extends Enum<E>");
+    expected.put("AbstractMap.^SimpleEntry se", "public static class AbstractMap.SimpleEntry<K, V>");
+    expected.put("Character.^UnicodeBlock ub", "public static final class Character.UnicodeBlock extends Character.Subset");
+    expected.put("Thread.^State ts", "public enum Thread.State extends Enum<Thread.State>");
+    expected.put("Map.^Entry me", "public interface Map.Entry<K, V>");
+    expected.put("^String s", "public final class String");
+    expected.put("^AbstractMap am", "public abstract class AbstractMap<K, V>");
+    for (String mode : List.of("// dynamic", "@groovy.transform.CompileStatic")) {
+      String text = "package p\n" + mode + "\nclass A {\n  A(int a) {}\n  static class In {\n    In(int x) {}\n  }\n  class Inner {}\n"
+          + "  static final class SF {}\n  private static class P {}\n  enum E2 { X }\n  static enum SE { Y }\n  def run() {\n"
+          + "    new A(1)\n    new In(2)\n    new A.In(3)\n    new Inner()\n    new G<String>('t')\n    new StringBuilder('x')\n"
+          + "    new AbstractMap.SimpleEntry('k', 1)\n    new HashMap<String, Integer>()\n    AbstractMap.SimpleEntry se = null\n"
+          + "    Character.UnicodeBlock ub = null\n    Thread.State ts = null\n    Map.Entry me = null\n    String s = null\n"
+          + "    AbstractMap am = null\n  }\n}\nclass G<T> {\n  G(T t) {}\n}\nfinal class F {}\nabstract class Ab {}\n"
+          + "interface I {}\nenum E { Z }\n";
+      assertEquals(List.of(), errors(compile(path, text)), mode);
+      List<String> lines = List.of(text.split("\n"));
+      Map<String, String> found = new java.util.LinkedHashMap<>();
+      for (Map.Entry<String, String> e : expected.entrySet()) {
+        String needle = e.getKey().replace("^", "");
+        String at = lines.stream().filter(l -> l.contains(needle)).findFirst().orElseThrow();
+        String hover = analyzer.hover(path, lines.indexOf(at), at.indexOf(needle) + e.getKey().indexOf('^'));
+        // a class's label comes after its package
+        String label = hover == null ? null : List.of(hover.split("\n")).stream().skip(1).filter(l -> !l.startsWith("package ")).findFirst().orElse(null);
+        found.put(e.getKey(), label != null && e.getValue().endsWith("(") && label.contains("(") ? label.substring(0, label.indexOf('(') + 1) : label);
+      }
+      assertEquals(expected, found, mode);
+      int line = lines.indexOf("    new In(2)");
+      assertEquals(List.of("A.In(int x)"), labels(analyzer.signatureHelp(new CompileRequest(path, text, lookup, () -> false), line, 11)), mode);
+      line = lines.indexOf("    new AbstractMap.SimpleEntry('k', 1)");
+      List<String> entries = labels(analyzer.signatureHelp(new CompileRequest(path, text, lookup, () -> false), line, 32));
+      assertTrue(entries.stream().allMatch(label -> label.startsWith("public AbstractMap.SimpleEntry(")), mode + ": " + entries);
     }
   }
 
@@ -1332,7 +1397,7 @@ class GroovyAnalyzerTest {
       for (String needle : needles) {
         expected.put(needle, "public final Class<?> getClass()");
       }
-      expected.put("String.class", "public class String");
+      expected.put("String.class", "public final class String");
       // a Map reads the key class, but static code on Groovy 2.5 calls getClass()
       if (!(groovy25 && mode.startsWith("@"))) {
         expected.put("m.class", null);
