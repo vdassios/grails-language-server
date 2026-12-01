@@ -1744,6 +1744,55 @@ class GroovyAnalyzerTest {
   }
 
   /**
+   * A read through nested collections, {@code n.plain} on a list of lists, reads each inner collection's, and so each
+   * innermost element's member, in dynamic code at run time and where the type checker accepts it: through lists at
+   * every level. Static code marks the outer read spread, and a write's compile error is on its types, as for
+   * {@code l.plain += 1}. The outer list's own member wins, an inner array keeps its {@code length}.
+   */
+  @Test
+  void aReadThroughNestedCollectionsReachesTheInnermostElementsMember() {
+    String path = tmp.resolve("A.groovy").toString();
+    String type = "class A {\n  int plain\n}\n";
+    List<String> body = List.of("def r1 = n.plain", "def r2 = n?.plain", "def r3 = n*.plain", "def r4 = d.plain", "def r5 = ls.plain",
+        "def r6 = sl.plain", "def r7 = la.plain", "def r8 = aa.plain", "def r9 = { -> n.plain }", "def r10 = n.empty",
+        "def r11 = la.length", "n.plain = 3", "n*.plain = 3", "def r12 = n.@plain");
+    String plain = "int plain @1";
+    Map<String, String> dynamic = new java.util.LinkedHashMap<>();
+    Map<String, String> statics = new java.util.LinkedHashMap<>();
+    Map<String, String> checked = new java.util.LinkedHashMap<>();
+    for (String line : body) {
+      boolean lists = !line.matches(".* (ls|sl|la|aa)\\..*");
+      boolean write = !line.startsWith("def r");
+      String shown = line.contains("empty") ? "public boolean isEmpty()" : line.contains("length") || line.contains("@") ? null : plain;
+      dynamic.put(line, write ? null : shown);
+      statics.put(line, lists || write ? shown : null);
+      checked.put(line, lists && !write ? shown : null);
+    }
+    List<List<Object>> modes = List.of(
+        List.of("", "", dynamic),
+        List.of("@groovy.transform.CompileStatic", "", statics),
+        List.of("@groovy.transform.TypeChecked", "", checked),
+        List.of("@groovy.transform.CompileStatic", "@groovy.transform.CompileDynamic", dynamic));
+    for (List<Object> mode : modes) {
+      String text = type + mode.get(0) + "\nclass B {\n  " + mode.get(1) + "\n  def run(List<List<A>> n, List<List<List<A>>> d, "
+          + "List<Set<A>> ls, Set<List<A>> sl, List<A[]> la, A[][] aa) {\n    " + String.join("\n    ", body) + "\n  }\n}\n";
+      compile(path, text);
+      Map<String, String> found = new java.util.LinkedHashMap<>();
+      for (int i = 0; i < body.size(); i++) {
+        String line = body.get(i);
+        String name = line.contains("empty") ? "empty" : line.contains("length") ? "length" : "plain";
+        int column = 4 + line.indexOf(name) + name.length() - 1;
+        String hover = analyzer.hover(path, 7 + i, column);
+        Location definition = analyzer.definition(path, 7 + i, column);
+        String shown = hover == null ? null : hover.split("\n")[1];
+        boolean inFile = definition != null && definition.path.endsWith("A.groovy");
+        found.put(line, shown == null ? null : inFile ? shown + " @" + definition.range.startLine : shown);
+      }
+      assertEquals(mode.get(2), found, mode.get(0) + " " + mode.get(1));
+    }
+  }
+
+  /**
    * A read that Groovy answers through one of its extension getters, {@code l.indices} ({@code getIndices(Collection)}),
    * shows it and goes to it, in dynamic, static, and type-checked code, on any receiver and through a bare name. The
    * collection's getter wins over each element's member of the name, and a type's own property or getter wins over the

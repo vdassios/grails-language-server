@@ -267,24 +267,33 @@ public class GroovyASTUtils {
 
     /**
      * The type whose member a property read reaches: its receiver's, or each element's when the receiver is a
-     * collection or an array with no member of the name. Groovy reads {@code l.name} as {@code l*.name} then: at run time
-     * in dynamic code, and static code makes it a spread read through a list. An array has its {@code length}, a Map is
-     * no collection, and {@code l.@name} reads no element's field. Dynamic code throws on a write through a collection
+     * collection or an array with no member of the name, and so on through nested collections ({@link #readElement}).
+     */
+    private static ClassNode readType(PropertyExpression expression, ClassNode receiver, ASTNodeVisitor astVisitor) {
+        ClassNode element = readElement(expression, receiver, astVisitor);
+        return element != null ? readType(expression, element, astVisitor) : receiver;
+    }
+
+    /**
+     * The element type whose member a property read reaches through a type, or null when the read reaches the type's
+     * own member. Groovy reads {@code l.name} as {@code l*.name} when the collection or array has no member of the
+     * name: at run time in dynamic code, and static code makes it a spread read through a list; so does an element that
+     * is itself a collection ({@code n.name} on a list of lists). An array has its {@code length}, a Map is no
+     * collection, and {@code l.@name} reads no element's field. Dynamic code throws on a write through a collection
      * ({@link #written}), and the type checker accepts a read through a list only ({@link #typeChecked}); static code
      * marks a write through a list spread, so it reaches each element's member as a spread read.
      */
-    private static ClassNode readType(PropertyExpression expression, ClassNode receiver, ASTNodeVisitor astVisitor) {
+    private static ClassNode readElement(PropertyExpression expression, ClassNode receiver, ASTNodeVisitor astVisitor) {
         String name = expression.getPropertyAsString();
         ClassNode collection = ClassHelper.make(java.util.Collection.class);
-        if (receiver == null || expression.isSpreadSafe() || expression instanceof AttributeExpression
+        if (receiver == null || expression instanceof AttributeExpression
                 || (receiver.isArray() ? "length".equals(name) : !members(() -> receiver.equals(collection) || receiver.implementsInterface(collection), false))
-                || memberOf(expression, receiver, astVisitor) != null || written(expression, astVisitor)
+                || memberOf(expression, receiver, astVisitor) != null || written(expression, astVisitor) && !staticallyCompiled(expression, astVisitor)
                 || (!members(() -> receiver.equals(ClassHelper.LIST_TYPE) || receiver.implementsInterface(ClassHelper.LIST_TYPE), false)
                         && typeChecked(expression, astVisitor))) {
-            return receiver;
+            return null;
         }
-        ClassNode element = elementType(receiver);
-        return element != null ? element : receiver;
+        return elementType(receiver);
     }
 
     /** Whether an expression is what an assignment, {@code ++}, or {@code --} writes. */
@@ -301,11 +310,8 @@ public class GroovyASTUtils {
      * class, or what encloses them doesn't skip it. Only static compilation leaves a mark on the node.
      */
     static boolean typeChecked(ASTNode node, ASTNodeVisitor astVisitor) {
-        ASTNode current = node;
-        while (current != null && !(current instanceof MethodNode || current instanceof ClassNode)) {
-            current = astVisitor.getParent(current);
-        }
-        if (current == null || StaticCompilationVisitor.isStaticallyCompiled((AnnotatedNode) current)) {
+        AnnotatedNode current = scope(node, astVisitor);
+        if (current == null || StaticCompilationVisitor.isStaticallyCompiled(current)) {
             return current != null;
         }
         for (AnnotatedNode scope = (AnnotatedNode) current; scope != null; scope = scope instanceof MethodNode ? ((MethodNode) scope).getDeclaringClass()
@@ -322,6 +328,21 @@ public class GroovyASTUtils {
             }
         }
         return false;
+    }
+
+    /** Whether the code around a node is statically compiled: the method around it, or the class for a field's initializer. */
+    static boolean staticallyCompiled(ASTNode node, ASTNodeVisitor astVisitor) {
+        AnnotatedNode scope = scope(node, astVisitor);
+        return scope != null && StaticCompilationVisitor.isStaticallyCompiled(scope);
+    }
+
+    /** The method around a node, or the class for a field's initializer; null outside both. */
+    private static AnnotatedNode scope(ASTNode node, ASTNodeVisitor astVisitor) {
+        ASTNode current = node;
+        while (current != null && !(current instanceof MethodNode || current instanceof ClassNode)) {
+            current = astVisitor.getParent(current);
+        }
+        return (AnnotatedNode) current;
     }
 
     /**
@@ -669,12 +690,20 @@ public class GroovyASTUtils {
         } else if (node instanceof PropertyExpression) {
             PropertyExpression expression = (PropertyExpression) node;
             ClassNode receiver = getTypeOfReceiver(expression.getObjectExpression(), expression, astVisitor);
-            ClassNode read = readType(expression, receiver, astVisitor);
+            // a spread read, l*.name, or a read of each element's, l.name: a list, and a list of lists through nested ones
+            int lists = expression.isSpreadSafe() ? 1 : 0;
+            ClassNode read = receiver;
+            for (ClassNode element = readElement(expression, read, astVisitor); element != null; element = readElement(expression, read, astVisitor)) {
+                read = element;
+                lists++;
+            }
             ASTNode member = memberOf(expression, read, astVisitor);
             ClassNode type = member instanceof MethodNode ? ((MethodNode) member).getReturnType()
                     : member != null ? getTypeOfNode(member, astVisitor) : expression.getType();
-            // a spread read, l*.name, or a read of each element's, l.name: a list
-            return (expression.isSpreadSafe() || read != receiver) && type != null ? listOf(type) : type;
+            for (int i = 0; i < lists && type != null; i++) {
+                type = listOf(type);
+            }
+            return type;
         } else if (node instanceof Variable) {
             Variable var = (Variable) node;
             if (var.getName().equals("this")) {
