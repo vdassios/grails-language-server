@@ -1860,7 +1860,7 @@ class GroovyAnalyzerTest {
     String inside = "    [this.only, only, this.prop, prop, this.priv, this.metaClass, this.hidden, this.empty, { -> this.only },"
         + " { -> this.prop }, { -> this.priv }, { -> prop }, { -> priv }, { -> privg }, { -> this.sprop }, properties, { -> this.metaClass }]";
     String outside = "    [m.prop, m.only, m.pub, m.priv, m.privg, m.prot, m.flag, m.sprop, m.sget, m.sfield, m.own, m.hidden, m.empty, m.class,"
-        + " m.metaClass, m.properties, m.missing, m2.sub, h.metaClass, h.properties, h.empty, h.class, h.missing]";
+        + " m.metaClass, m.properties, m.missing, m2.sub, m2.prop, h.metaClass, h.properties, h.empty, h.class, h.missing]";
     String properties = groovy5 ? "public Map<String, Object> getProperties()" : "public Map getProperties()";
     for (String mode : List.of("// dynamic", "@groovy.transform.CompileStatic", "@groovy.transform.TypeChecked")) {
       boolean compiled = mode.contains("CompileStatic");
@@ -1890,6 +1890,7 @@ class GroovyAnalyzerTest {
       out.put("m.properties", groovy5 ? properties : null);
       out.put("m.missing", null);
       out.put("m2.sub", groovy5 ? "String sub @20" : null);
+      out.put("m2.prop", groovy5 ? "String prop @2" : null);
       out.put("h.metaClass", groovy5 ? "public MetaClass getMetaClass()" : null);
       out.put("h.properties", groovy5 ? properties : null);
       out.put("h.empty", null);

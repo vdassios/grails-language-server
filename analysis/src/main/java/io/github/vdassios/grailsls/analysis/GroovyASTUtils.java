@@ -380,10 +380,17 @@ public class GroovyASTUtils {
         return staticallyCompiled(expression, astVisitor) && !(member instanceof ExtensionMethodNode) ? member : null;
     }
 
-    /** Whether a field, property, or method is public. */
+    /**
+     * Whether a field, property, or method is public. A property's field counts as the property: a property of a
+     * superclass is found as its field.
+     */
     private static boolean isPublic(ASTNode member) {
-        return member instanceof FieldNode ? ((FieldNode) member).isPublic()
-                : member instanceof PropertyNode ? ((PropertyNode) member).isPublic() : member instanceof MethodNode && ((MethodNode) member).isPublic();
+        if (member instanceof FieldNode) {
+            FieldNode field = (FieldNode) member;
+            PropertyNode property = members(() -> field.getDeclaringClass().getProperty(field.getName()), null);
+            return property != null && property.getField() == field ? property.isPublic() : field.isPublic();
+        }
+        return member instanceof PropertyNode ? ((PropertyNode) member).isPublic() : member instanceof MethodNode && ((MethodNode) member).isPublic();
     }
 
     /** Whether a closure lies between a node and the method, field, or class around it. */
