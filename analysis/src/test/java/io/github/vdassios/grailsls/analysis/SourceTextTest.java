@@ -105,6 +105,34 @@ class SourceTextTest {
   }
 
   @Test
+  void aFieldIsNotTheEndOfALongerNameNorAfterADot() {
+    String text = String.join("\n",
+        "class A {",
+        "  static final int SOME_MAX_VALUE = 1;",
+        "  static final int a$MAX_VALUE = 2;",
+        "  static final int X = Integer.",
+        "      MAX_VALUE;",
+        "  static final int MAX_VALUE = 3;", // 5
+        "}",
+        "");
+    assertEquals("5:19", at(text, List.of("A"), "MAX_VALUE", false, List.of()));
+  }
+
+  @Test
+  void aClassIsNotTheEndOfALongerName() {
+    String text = String.join("\n",
+        "class A {",
+        "  class SomeB {}",
+        "  class $B {}",
+        "  int classB = 1",
+        "  def b = new B()",
+        "  class B {}", // 5
+        "}",
+        "");
+    assertEquals("5:8", at(text, List.of("A", "B"), null, false, List.of()));
+  }
+
+  @Test
   void fieldsAndEnumConstantsAreFoundInTheirOwnClass() {
     assertEquals("6:30", java(List.of("Cart"), "NAME", false));
     assertEquals("7:24", java(List.of("Cart"), "items", false));

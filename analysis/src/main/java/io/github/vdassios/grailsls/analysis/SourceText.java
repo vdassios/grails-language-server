@@ -45,6 +45,8 @@ final class SourceText {
   /** A parameter's name: the last name before its default value, if any, and any {@code []} after it (Java's {@code int a[]}). */
   private static final Pattern PARAMETER_NAME = Pattern.compile("(\\p{javaJavaIdentifierStart}\\p{javaJavaIdentifierPart}*)\\s*(?:\\[\\s*\\]\\s*)*$");
 
+  private static final Set<String> CLASS_KEYWORDS = Set.of("class", "interface", "enum", "trait", "record");
+
   private static final Set<String> NOT_BEFORE_A_DECLARATION = Set.of("new", "return", "throw", "else", "case", "assert", "in", "instanceof");
 
   /** The modifiers, which come before a declaration's type, in any order: Groovy's {@code def} and {@code var} too. */
@@ -92,12 +94,14 @@ final class SourceText {
     int depth = 0;
     int name = -1;
     for (String simpleName : classes) {
-      Matcher matcher = Pattern.compile("\\b(?:class|interface|enum|trait|record)\\s+(" + Pattern.quote(simpleName) + ")(?![\\w$])").matcher(code);
+      // the name first, so the scan skips ahead to it, then the keyword before it
+      Matcher matcher = Pattern.compile(Pattern.quote(simpleName) + "(?![\\w$])").matcher(code);
       matcher.region(from, to);
       name = -1;
       while (matcher.find()) {
-        if (braces[matcher.start()] == depth && parens[matcher.start()] == 0) {
-          name = matcher.start(1);
+        int keyword = classKeyword(matcher.start(), from);
+        if (keyword >= 0 && braces[keyword] == depth && parens[keyword] == 0) {
+          name = matcher.start();
           break;
         }
       }
@@ -170,11 +174,7 @@ final class SourceText {
     int bestScore = Integer.MIN_VALUE;
     while (matcher.find()) {
       int start = matcher.start();
-      char previous = start > from ? code.charAt(start - 1) : ' ';
-      if (previous == '$' || previous == '.' || previous == '_' || previous < 128 && Character.isLetterOrDigit(previous)) {
-        continue;
-      }
-      if (braces[start] != depth || parens[start] != 0 || !declares(start, from, constructor)) {
+      if (endsAName(start, from) || braces[start] != depth || parens[start] != 0 || !declares(start, from, constructor)) {
         continue;
       }
       int open = matcher.end() - 1;
@@ -198,11 +198,12 @@ final class SourceText {
   }
 
   private int field(String name, int from, int to, int depth) {
-    Matcher matcher = Pattern.compile("(?<![\\w$.])" + Pattern.quote(name) + "(?![\\w$])").matcher(code);
+    // the name first, so the scan skips ahead to it: a lookbehind first is tried at every offset up to the field
+    Matcher matcher = Pattern.compile(Pattern.quote(name) + "(?![\\w$])").matcher(code);
     matcher.region(from, to);
     while (matcher.find()) {
       int start = matcher.start();
-      if (braces[start] != depth || parens[start] != 0 || !declares(start, from, true)) {
+      if (endsAName(start, from) || braces[start] != depth || parens[start] != 0 || !declares(start, from, true)) {
         continue;
       }
       int after = matcher.end();
@@ -218,6 +219,25 @@ final class SourceText {
       }
     }
     return -1;
+  }
+
+  /** Where the keyword that declares a class starts, before the name at an offset and white space; -1 when there is none. */
+  private int classKeyword(int name, int from) {
+    int end = name;
+    while (end > from && Character.isWhitespace(code.charAt(end - 1))) {
+      end--;
+    }
+    int start = end;
+    while (start > from && Character.isJavaIdentifierPart(code.charAt(start - 1))) {
+      start--;
+    }
+    return end < name && CLASS_KEYWORDS.contains(code.substring(start, end)) ? start : -1;
+  }
+
+  /** Whether a name found at an offset is the end of a longer name, or follows a dot. */
+  private boolean endsAName(int offset, int from) {
+    char previous = offset > from ? code.charAt(offset - 1) : ' ';
+    return previous == '$' || previous == '.' || previous == '_' || previous < 128 && Character.isLetterOrDigit(previous);
   }
 
   /**
