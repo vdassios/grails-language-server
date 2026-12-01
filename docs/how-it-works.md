@@ -62,7 +62,15 @@ In checked code, hover and go to definition show nothing for a spread over a map
 
 A write through a collection or an array, such as `books.title = 'x'`, `books.count++`, or `books.count += 1`, throws at run time in code without static compilation, so hover and go to definition show nothing there. `@CompileStatic` code makes a write through a list a spread write, so it shows the element's property. The type checker accepts a read or write through a list only: in code it checks, a read through a set or an array is a compile error and shows nothing. The server tells checked code from the type checker's mark on statically compiled methods and classes, and from `@TypeChecked`, `@CompileStatic`, and `@CompileDynamic` on the method, its class, or what encloses them.
 
-Hover on `x.class` shows `getClass()`, and go to definition goes to it, in code with or without the type checker, because that is what Groovy calls. On a map, Groovy reads `m.class` as the key `class`, so hover shows nothing. The one exception is code under the type checker on Groovy 2.5, which calls `getClass()` on a map too, and hover shows it.
+Hover on `x.class` shows `getClass()`, and go to definition goes to it, in code with or without the type checker, because that is what Groovy calls. On a map, Groovy reads `m.class` as the key `class`, so hover shows nothing. The one exception is `@CompileStatic` code on Groovy 2.5, which calls `getClass()` on a map too, and hover shows it.
+
+Which members of a map win over its key depends on the Groovy version. Up to Groovy 4, a read such as `m.title` reads the key `title` in every mode, so hover shows nothing. From Groovy 5, these members of the map's class win over the key, in code with or without the type checker:
+
+- a public getter, its own or inherited, including a static getter and an `is` getter
+- a public field, or a property of the class or of a superclass
+- Groovy's extension getters, such as `metaClass` and `properties`
+
+A field that isn't public, a protected getter, `class`, and `empty` still read the key. Hover and go to definition show the member that wins, and show nothing when the key wins. Inside the map's class, `this.title` and a bare `title` read a field or property that the class declares, on every version, as Groovy does. In a closure in the class, a read goes through the map, and the server follows what each version and mode read there.
 
 A read through a class name, such as `Book.name`, reads a static member of the class first: a static property, a static getter, or a static field of that name, then a static extension getter. If none answers, Groovy reads the property of the `Class` object: first `Class`'s own getter, such as `getName()` or `isInterface()`, then Groovy's extension getter, such as `getMetaClass()` or `getLocation()`. The class's instance properties and getters don't count, so `Thread.name` shows `Class.getName()`, not `Thread.getName()`. Groovy reads this way in code with or without the type checker, on every version, and `Book.class.name` is the same read. In `@CompileStatic` code on Groovy 2.5 and 3, `Book.metaClass` shows the method that the type checker chose, `DefaultGroovyMethods.getMetaClass(Object)`.
 
