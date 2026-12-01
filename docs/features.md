@@ -265,6 +265,8 @@ You call a Groovy extension method, such as `take` on a `List`, without its firs
 
 Completion after a dot offers the extension methods that apply to the receiver, such as `each`, `collect`, and `inject` after `list.`, and `times` after an `int`. After a class name, it offers the static ones, such as `start` after `Thread.`. They come from Groovy, from the extension modules in your dependencies, and from your project's own extension classes. They sort after the type's own members. When the type has a member of the same name, such as `size` on a `List`, completion offers that member instead. An extension getter, such as `getMetaClass`, is also offered as a property, `metaClass`.
 
+A read that Groovy answers with an extension getter, such as `file.text` or `list.indices`, shows that getter in hover, and go to definition takes you to it. A property or getter of the type wins over it, as it does at run time.
+
 Completion of a name without a receiver, such as `prin`, also offers the extension methods of the class that you are in, such as `println`. They sort after the names in scope. In GSP page code, a call without a receiver is a tag, so completion offers no extension methods there.
 
 ### Groovy properties
@@ -273,7 +275,7 @@ A Groovy class in a jar keeps no record of its properties. Groovy compiles each 
 
 A call of a getter or setter that Groovy generates, such as `book.getTitle()`, shows that accessor with the property's doc comment, and go to definition takes you to the property. This works for a class in a jar and for one in your sources.
 
-A spread read, such as `books*.title` for a `List<Book>`, shows what `book.title` shows for each element, and completion after `books*.` offers `Book`'s members. A read without the star, `books.title`, shows the same, because Groovy reads each element's property when the list has no member of that name. A member of the list, such as `books.empty`, shows the list's.
+A spread read, such as `books*.title` for a `List<Book>`, shows what `book.title` shows for each element, and completion after `books*.` offers `Book`'s members. A read without the star, `books.title`, shows the same, because Groovy reads each element's property when the list has no member of that name. A member of the list, such as `books.empty` or Groovy's `books.indices`, shows the list's.
 
 A write without the star, such as `books.title = 'x'`, shows nothing in code without the type checker, because Groovy throws there at run time. In `@CompileStatic` code it shows the element's property, because the type checker makes a write through a list a spread write. The type checker accepts a read through a list only, so in checked code `bookSet.title` and `bookArray.title` show nothing. `@TypeChecked` code runs without static compilation, so a write through a list shows nothing there too.
 
