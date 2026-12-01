@@ -773,6 +773,38 @@ class GroovyAnalyzerTest {
     assertEquals(3, missing.range.startLine);
   }
 
+  /**
+   * A constructor call of a class read from a class file: hover shows the constructor it calls, with the comment in its
+   * source, and definition goes to it there. A constructor its source does not write (Java's default one) goes to the
+   * class; one of a class with no source shows its label and has no definition.
+   */
+  @Test
+  void aConstructorCallOfAClassFileShowsTheConstructor() throws IOException {
+    String file = write("jdk/java/io/File.java", "package java.io;\n\n/** A file. */\npublic class File {\n"
+        + "  /** A file of a path. */\n  public File(String pathname) {}\n  /** A file in a folder. */\n  public File(File parent, String child) {}\n}\n");
+    classSources.put("java.io.File", file);
+    String object = write("jdk/java/lang/Object.java", "package java.lang;\n\n/** The root. */\npublic class Object {\n}\n");
+    classSources.put("java.lang.Object", object);
+    String path = tmp.resolve("A.groovy").toString();
+    String body = "class A {\n  def run(File f) {\n    [new File('a'), new File(f, 'b'), new Object(), new StringBuilder()]\n  }\n}\n";
+    for (String text : List.of(body, "@groovy.transform.CompileStatic " + body)) {
+      String where = text == body ? "dynamic" : "static";
+      assertEquals(List.of(), errors(compile(path, text)), where);
+      assertEquals("public java.io.File(String pathname)\n```\n\n---\n\nA file of a path.", analyzer.hover(path, 2, 10).split("\n", 2)[1], where);
+      assertEquals(file + ":5:9", location(analyzer.definition(path, 2, 10)), where);
+      assertEquals("public java.io.File(File parent, String child)\n```\n\n---\n\nA file in a folder.", analyzer.hover(path, 2, 25).split("\n", 2)[1], where);
+      assertEquals(file + ":7:9", location(analyzer.definition(path, 2, 25)), where);
+      assertEquals("public java.lang.Object()\n```", analyzer.hover(path, 2, 43).split("\n", 2)[1], where);
+      assertEquals(object + ":3:13", location(analyzer.definition(path, 2, 43)), where);
+      assertEquals("public java.lang.StringBuilder()\n```", analyzer.hover(path, 2, 57).split("\n", 2)[1], where);
+      assertNull(analyzer.definition(path, 2, 57), where);
+    }
+  }
+
+  private static String location(Location location) {
+    return location == null ? null : location.path + ":" + location.range.startLine + ":" + location.range.startColumn;
+  }
+
   /** Grails's render and save: the class of the compile has only a generated bridge; the trait's source declares it. */
   @Test
   void definitionOfAMethodFromACompiledTraitIsInTheTraitsSource() throws Exception {

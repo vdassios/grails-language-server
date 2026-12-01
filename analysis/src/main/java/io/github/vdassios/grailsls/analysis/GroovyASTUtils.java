@@ -160,10 +160,11 @@ public class GroovyASTUtils {
         } else if (node instanceof ConstructorCallExpression) {
             ConstructorCallExpression callExpression = (ConstructorCallExpression) node;
             MethodNode constructor = GroovyASTUtils.getMethodFromCallExpression(callExpression, astVisitor);
-            if (constructor != null && constructor.getLineNumber() != -1) {
+            // a class file's constructor has no position either: its source, when on disk, is found by ClassFileSource
+            if (constructor != null && (constructor.getLineNumber() != -1 || constructor.getDeclaringClass().redirect().getModule() == null)) {
                 return constructor;
             }
-            // a default or generated constructor has no source: the class instead
+            // a default or generated constructor of the compile's sources has no source: the class instead
             return tryToResolveOriginalClassNode(callExpression.getType(), strict, astVisitor);
         } else if (node instanceof DeclarationExpression) {
             DeclarationExpression declExpression = (DeclarationExpression) node;
