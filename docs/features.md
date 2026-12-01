@@ -281,7 +281,7 @@ Hover on a constructor call of a class from a jar or the JDK, such as `new File(
 
 ### Doc comments
 
-Hover, completion item details, and signature help show the declaration's doc comment. Groovy 2.5 does not keep comments on its syntax tree. So for your project's own sources on Groovy 2.5, the server reads the comment from the text that the file was compiled from.
+Hover, completion item details, and signature help show the declaration's doc comment: the `/** */` comment right before it, with only annotations and modifiers between them. A declaration without one shows no doc comment, even right after a documented one. Groovy 2.5 does not keep comments on its syntax tree, and later versions miss some, such as a comment on the same line as its declaration. For those, the server reads the comment from the text that the file was compiled from. An anonymous class has no name to find in that text, so the server reads no doc comment there for it or its members.
 
 ### Parameter names
 
