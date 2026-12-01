@@ -279,6 +279,8 @@ A spread read, such as `books*.title` for a `List<Book>`, shows what `book.title
 
 A spread over a map goes through its entries. So for a `Map<String, Book>`, `byIsbn*.key` and `byIsbn*.value` show `Map.Entry`'s `getKey()` and `getValue()`, and completion after `byIsbn*.` offers the entry's members. Without the star, `byIsbn.key` reads the key `key`, as it does at run time. In checked code, hover shows only what the type checker accepts, which depends on the Groovy version. It always accepts `key` and `value`. Groovy 2.5 accepts other reads too. Groovy 5 and later accept extension getters, such as `metaClass`, and calls, such as `byIsbn*.getKey()`.
 
+A read through a class name, such as `Book.name`, shows the class's static property, getter, or field of that name. When the class has none, Groovy reads the property of the `Class` object, so `Book.name` shows `Class.getName()` and `Book.metaClass` shows Groovy's `getMetaClass()`. The class's instance properties don't count. In a closure in a static method, a bare name reads the class the same way, so `{ -> simpleName }` shows `Class.getSimpleName()`.
+
 A write without the star, such as `books.title = 'x'`, shows nothing in code without the type checker, because Groovy throws there at run time. In `@CompileStatic` code it shows the element's property, because the type checker makes a write through a list a spread write. The type checker accepts a read through a list only, so in checked code `bookSet.title` and `bookArray.title` show nothing. `@TypeChecked` code runs without static compilation, so a write through a list shows nothing there too.
 
 ### Constructors
