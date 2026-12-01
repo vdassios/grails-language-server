@@ -266,7 +266,7 @@ A Groovy class in a jar keeps no record of its properties. Groovy compiles each 
 
 A call of a getter or setter that Groovy generates, such as `book.getTitle()`, shows that accessor with the property's doc comment, and go to definition takes you to the property. This works for a class in a jar and for one in your sources.
 
-A spread read, such as `books*.title` for a `List<Book>`, shows what `book.title` shows for each element, and completion after `books*.` offers `Book`'s members.
+A spread read, such as `books*.title` for a `List<Book>`, shows what `book.title` shows for each element, and completion after `books*.` offers `Book`'s members. A read without the star, `books.title`, shows the same, because Groovy reads each element's property when the list has no member of that name. A member of the list, such as `books.empty`, shows the list's.
 
 ### Constructors
 
