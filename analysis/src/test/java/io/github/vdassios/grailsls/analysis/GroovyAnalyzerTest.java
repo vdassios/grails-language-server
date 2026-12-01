@@ -801,6 +801,57 @@ class GroovyAnalyzerTest {
     }
   }
 
+  /**
+   * {@code super(...)} reaches a constructor of the superclass, and {@code this(...)} one of the class itself, chosen by
+   * the arguments, in dynamic code as in static code: a source superclass, a class file one, a protected one in another
+   * package, and a superclass that writes no constructor, which shows the class.
+   */
+  @Test
+  void superAndThisCallsReachTheConstructorsOfTheSuperclassAndTheClass() {
+    String path = tmp.resolve("A.groovy").toString();
+    String body = "package p\nclass B {\n  /** The int one. */\n  protected B(int a) {}\n  /** The String one. */\n  B(String s) {}\n}\n"
+        + "class P {}\nclass A extends B {\n  A() {\n    super(1)\n  }\n  A(String s) {\n    super(s)\n  }\n  A(long l) {\n    this()\n  }\n}\n"
+        + "class L extends ArrayList {\n  L(int n) {\n    super(n)\n  }\n}\nclass Q extends P {\n  Q() {\n    super()\n  }\n}\n"
+        + "class W extends FilterWriter {\n  W(Writer w) {\n    super(w)\n  }\n}\n";
+    // on Groovy 2.5 the call's position starts at its parenthesis, not at the keyword (issue 68)
+    boolean groovy25 = groovy.lang.GroovySystem.getVersion().startsWith("2.");
+    int onSuper = groovy25 ? 9 : 5;
+    int onThis = groovy25 ? 8 : 5;
+    for (String mode : List.of("", "@groovy.transform.CompileStatic ")) {
+      String where = mode.isEmpty() ? "dynamic" : "static";
+      String text = body.replace("class ", mode + "class ");
+      assertEquals(List.of(), errors(compile(path, text)), where);
+      List<String> lines = List.of(text.split("\n"));
+      int superInt = lines.indexOf("    super(1)");
+      assertEquals("protected B(int a)\n```\n\n---\n\nThe int one.", analyzer.hover(path, superInt, onSuper).split("\n", 2)[1], where);
+      assertEquals(path + ":3:2", location(analyzer.definition(path, superInt, onSuper)), where);
+      int superString = lines.indexOf("    super(s)");
+      assertEquals("B(String s)\n```\n\n---\n\nThe String one.", analyzer.hover(path, superString, onSuper).split("\n", 2)[1], where);
+      assertEquals(path + ":5:2", location(analyzer.definition(path, superString, onSuper)), where);
+      int thisCall = lines.indexOf("    this()");
+      assertEquals("A()\n```", analyzer.hover(path, thisCall, onThis).split("\n", 2)[1], where);
+      assertEquals(path + ":" + lines.indexOf("  A() {") + ":2", location(analyzer.definition(path, thisCall, onThis)), where);
+      int superList = lines.indexOf("    super(n)");
+      assertEquals("public ArrayList(int ", analyzer.hover(path, superList, onSuper).split("\n", 2)[1].substring(0, 21), where);
+      int superNone = lines.indexOf("    super()");
+      assertEquals("class P\n```", analyzer.hover(path, superNone, onSuper).split("\n", 3)[2], where);
+      assertEquals(path + ":" + lines.indexOf(mode + "class P {}") + ":0", location(analyzer.definition(path, superNone, onSuper)), where);
+
+      SignatureHelp help = analyzer.signatureHelp(new CompileRequest(path, text, lookup, () -> false), superInt, 10);
+      assertEquals(List.of("protected B(int a)", "B(String s)"), labels(help), where);
+      assertEquals(0, help.activeSignature, where);
+      help = analyzer.signatureHelp(new CompileRequest(path, text, lookup, () -> false), superString, 10);
+      assertEquals(1, help.activeSignature, where);
+      help = analyzer.signatureHelp(new CompileRequest(path, text, lookup, () -> false), superList, 10);
+      assertTrue(labels(help).get(help.activeSignature).startsWith("public ArrayList(int "), where + ": " + labels(help));
+      help = analyzer.signatureHelp(new CompileRequest(path, text, lookup, () -> false), thisCall, 9);
+      assertTrue(labels(help).contains("A()"), where + ": " + labels(help));
+      help = analyzer.signatureHelp(new CompileRequest(path, text, lookup, () -> false), lines.indexOf("    super(w)"), 10);
+      assertEquals(1, labels(help).size(), where + ": " + labels(help));
+      assertTrue(labels(help).get(0).startsWith("protected FilterWriter(Writer "), where + ": " + labels(help));
+    }
+  }
+
   private static String location(Location location) {
     return location == null ? null : location.path + ":" + location.range.startLine + ":" + location.range.startColumn;
   }

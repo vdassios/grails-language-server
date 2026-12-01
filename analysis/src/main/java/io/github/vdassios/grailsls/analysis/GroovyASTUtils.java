@@ -147,6 +147,19 @@ public class GroovyASTUtils {
         return null;
     }
 
+    /**
+     * The class whose constructor a constructor call reaches: the one {@code new} names, the enclosing class's superclass
+     * for {@code super(...)}, and the enclosing class for {@code this(...)}. Groovy gives those two a placeholder type,
+     * which stands for {@code Object}; the static type checker reads them the same way.
+     */
+    public static ClassNode constructedType(ConstructorCallExpression call, ASTNodeVisitor astVisitor) {
+        ClassNode enclosing = call.isSpecialCall() ? (ClassNode) getEnclosingNodeOfType(call, ClassNode.class, astVisitor) : null;
+        if (enclosing == null) {
+            return call.getType();
+        }
+        return call.isSuperCall() ? enclosing.getSuperClass() : enclosing;
+    }
+
     public static ASTNode getDefinition(ASTNode node, boolean strict, ASTNodeVisitor astVisitor) {
         if (node == null) {
             return null;
@@ -166,7 +179,7 @@ public class GroovyASTUtils {
                 return constructor;
             }
             // a default or generated constructor of the compile's sources has no source: the class instead
-            return tryToResolveOriginalClassNode(callExpression.getType(), strict, astVisitor);
+            return tryToResolveOriginalClassNode(constructedType(callExpression, astVisitor), strict, astVisitor);
         } else if (node instanceof DeclarationExpression) {
             DeclarationExpression declExpression = (DeclarationExpression) node;
             if (!declExpression.isMultipleAssignmentDeclaration()) {
@@ -726,8 +739,7 @@ public class GroovyASTUtils {
             return members(() -> call.getOwnerType().getMethods(call.getMethod()).stream().filter(MethodNode::isStatic)
                     .collect(Collectors.toList()), Collections.emptyList());
         } else if (node instanceof ConstructorCallExpression) {
-            ConstructorCallExpression constructorCallExpr = (ConstructorCallExpression) node;
-            ClassNode constructorType = constructorCallExpr.getType();
+            ClassNode constructorType = constructedType((ConstructorCallExpression) node, astVisitor);
             if (constructorType != null) {
                 return members(() -> constructorType.getDeclaredConstructors().stream().map(constructor -> (MethodNode) constructor)
                         .collect(Collectors.toList()), Collections.emptyList());
@@ -1046,7 +1058,7 @@ public class GroovyASTUtils {
             ClassNode receiver = call instanceof MethodCallExpression
                     ? getTypeOfReceiver(((MethodCallExpression) call).getObjectExpression(), (ASTNode) call, astVisitor)
                     : call instanceof StaticMethodCallExpression ? ((StaticMethodCallExpression) call).getOwnerType()
-                    : call instanceof ConstructorCallExpression ? ((ConstructorCallExpression) call).getType() : null;
+                    : call instanceof ConstructorCallExpression ? constructedType((ConstructorCallExpression) call, astVisitor) : null;
             List<MethodNode> best;
             try {
                 best = members(() -> StaticTypeCheckingSupport.chooseBestMethod(receiver, candidates, types), Collections.emptyList());

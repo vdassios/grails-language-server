@@ -93,13 +93,21 @@ public final class Signatures {
     return new SignatureHelp(signatures, methods.indexOf(best), activeParameter);
   }
 
-  /** The type a call's methods are reached through: its receiver's, the class a static call names, or the constructed one. */
+  /**
+   * The type a call's methods are reached through: its receiver's, the class a static call names, or the constructed one.
+   * {@code super(...)} and {@code this(...)} reach constructors as their own class does, a protected one of the superclass
+   * too.
+   */
   private static ClassNode receiver(MethodCall call, ASTNodeVisitor ast) {
     if (call instanceof MethodCallExpression) {
       return GroovyASTUtils.getTypeOfReceiver(((MethodCallExpression) call).getObjectExpression(), (ASTNode) call, ast);
     }
     if (call instanceof StaticMethodCallExpression) {
       return ((StaticMethodCallExpression) call).getOwnerType();
+    }
+    if (call instanceof ConstructorCallExpression && ((ConstructorCallExpression) call).isSpecialCall()) {
+      ASTNode enclosing = GroovyASTUtils.getEnclosingNodeOfType((ASTNode) call, ClassNode.class, ast);
+      return enclosing != null ? (ClassNode) enclosing : ((ConstructorCallExpression) call).getType();
     }
     return call instanceof ConstructorCallExpression ? ((ConstructorCallExpression) call).getType() : null;
   }
