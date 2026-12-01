@@ -41,7 +41,14 @@ The server then treats the finder as if it were a declared method:
 - Hover and signature help show its parameters and describe the query in words.
 - The result has a type: the domain class, a list of it, or a count.
 - Go to definition takes you from each condition to its property.
-- Completion builds the name one step at a time: first the prefixes, then the properties, then the comparators and connectors. It works after the class name, and without a receiver inside the domain class. An instance, such as `book().` or `book.`, gets no finders, because GORM finds them through the class only. The server marks the list as incomplete, so your editor asks again as the name grows instead of filtering the previous step.
+- Completion builds the name one step at a time: first the prefixes, then the properties, then the comparators and connectors. It works after the class name, and without a receiver in the domain class's static code. An instance, such as `book().` or `book.`, gets no finders, because GORM finds them through the class only. The server marks the list as incomplete, so your editor asks again as the name grows instead of filtering the previous step.
+
+Inside a domain class, you can call a finder without a receiver, such as `findByTitle(t)`, only from static code, because GORM finds it through the class's static `methodMissing`. The server resolves such a call only where GORM does:
+
+- in a static method
+- on Groovy 4 or later, in a closure in a static method or in a static field. Groovy 2.5 and 3 do not pass a call from a closure on to the class.
+
+It does not resolve one in an instance method, in a `constraints` or `mapping` block, whose builder takes the call, or in a static initializer, which runs before GORM starts.
 
 The server warns you about a finder that GORM would reject:
 
