@@ -281,6 +281,16 @@ Hover on a constructor call of a class from a jar or the JDK, such as `new File(
 
 In a constructor, hover and go to definition on `super(...)` show the superclass's constructor that its arguments choose, and on `this(...)` the class's own, in dynamic code as in static code. Signature help inside them lists those constructors, a protected one of the superclass too.
 
+### Class labels
+
+Hover on a class shows its declaration as the source writes it: the kind (`class`, `interface`, `enum`, `trait`, `record`, or `@interface`), the superclass, and the interfaces it implements or extends. For example, `Thread.State` shows as `public enum Thread.State`, without the `Enum` superclass that every enum has. Groovy adds `GroovyObject` to every Groovy class, so a class shows it only when its source names it.
+
+Limits:
+
+- An interface that an AST transformation adds shows too, such as `Comparable` for `@Sortable`. A class file can't tell it apart from one the source writes.
+- A trait's super trait shows after `implements`, even when the source writes `extends`. Groovy keeps no record of the keyword.
+- A class from a jar that is nested in an interface shows `static`, as Javadoc shows it.
+
 ### Doc comments
 
 Hover, completion item details, and signature help show the declaration's doc comment: the `/** */` comment right before it, with only annotations and modifiers between them. A declaration without one shows no doc comment, even right after a documented one. Groovy 2.5 does not keep comments on its syntax tree, and later versions miss some, such as a comment on the same line as its declaration. For those, the server reads the comment from the text that the file was compiled from. An anonymous class has no name to find in that text, so the server reads no doc comment there for it or its members.
