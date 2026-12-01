@@ -234,10 +234,10 @@ public class GroovyASTUtils {
 
     /**
      * The member a property read reaches, or null, as Groovy reads it at run time, in dynamic code and in static code
-     * that keeps the read: a property (a class file's too), else a getter, else a field. A read through {@code this} of
-     * a field its own class declares reads the field, and a Map reads a key. A spread read, {@code l*.name}, reads each
-     * element's ({@link #getTypeOfReceiver}), and so does a read through a collection that has no member of the name
-     * ({@link #readType}).
+     * that keeps the read: a property (a class file's too), else a getter (one that Groovy adds too), else a field. A
+     * read through {@code this} of a field its own class declares reads the field, and a Map reads a key. A spread read,
+     * {@code l*.name}, reads each element's ({@link #getTypeOfReceiver}), and so does a read through a collection that
+     * has no member of the name ({@link #readType}).
      */
     private static ASTNode readMember(PropertyExpression expression, ASTNodeVisitor astVisitor) {
         ClassNode receiver = getTypeOfReceiver(expression.getObjectExpression(), expression, astVisitor);
@@ -326,7 +326,7 @@ public class GroovyASTUtils {
 
     /**
      * The getter a property read calls on its receiver's type, or null: {@code getName} or {@code isName}, a static one
-     * through a class name. A Map reads a key instead.
+     * through a class name, else one that Groovy adds ({@link #groovyGetter}). A Map reads a key instead.
      */
     private static MethodNode getter(PropertyExpression expression, ClassNode receiver, ASTNodeVisitor astVisitor) {
         String name = expression.getPropertyAsString();
@@ -342,7 +342,7 @@ public class GroovyASTUtils {
         boolean statics = expression.getObjectExpression() instanceof ClassExpression;
         // getPlain for plain, getURL for URL, getaBC for aBC
         String capitalized = MetaClassHelper.capitalize(name);
-        return members(() -> {
+        MethodNode own = members(() -> {
             for (String prefix : List.of("get", "is")) {
                 MethodNode getter = receiver.getGetterMethod(prefix + capitalized);
                 if (getter != null && (getter.isStatic() || !statics)) {
@@ -351,6 +351,29 @@ public class GroovyASTUtils {
             }
             return null;
         }, null);
+        return own != null ? own : groovyGetter(receiver, capitalized, statics, astVisitor);
+    }
+
+    /**
+     * The getter Groovy adds to a type, or null: a Groovy class's {@code getMetaClass()} (Groovy adds
+     * {@code GroovyObject} only when it generates the class), else an extension getter with no parameters, as the
+     * metaclass and the type checker find it: {@code getIndices(Collection)} for {@code l.indices}, or {@code isName}
+     * with a {@code boolean} return. The static ones for a class name.
+     */
+    private static MethodNode groovyGetter(ClassNode receiver, String capitalized, boolean statics, ASTNodeVisitor astVisitor) {
+        MethodNode generated = statics ? null : members(() -> receiver.redirect().isPrimaryClassNode() && !receiver.isInterface()
+                ? ClassHelper.GROOVY_OBJECT_TYPE.getGetterMethod("get" + capitalized) : null, null);
+        if (generated != null) {
+            return generated;
+        }
+        for (String prefix : List.of("get", "is")) {
+            for (MethodNode extension : extensionMethods(receiver, prefix + capitalized, statics, Collections.emptyList(), astVisitor)) {
+                if (extension.getParameters().length == 0 && ("get".equals(prefix) || ClassHelper.boolean_TYPE.equals(extension.getReturnType()))) {
+                    return extension;
+                }
+            }
+        }
+        return null;
     }
 
     private static boolean isMap(ClassNode type) {
@@ -541,7 +564,8 @@ public class GroovyASTUtils {
     /**
      * A name the scope visitor left unbound (a DynamicVariable): a member of the enclosing class added after it ran, by
      * a transformation (Grails's {@code log}) or a trait ({@code params}, {@code out}): a field or property of that
-     * name, else its getter. Null when the class has neither.
+     * name, else its getter, else one that Groovy adds ({@link #groovyGetter}): {@code metaClass}, {@code properties}.
+     * Null when the class has none.
      */
     private static ASTNode getMemberOfDynamicVariable(VariableExpression variable, ASTNodeVisitor astVisitor) {
         String name = variable.getName();
@@ -562,6 +586,10 @@ public class GroovyASTUtils {
             MethodNode getter = owner.getGetterMethod("get" + capitalized);
             if (getter == null) {
                 getter = owner.getGetterMethod("is" + capitalized);
+            }
+            if (getter == null) {
+                MethodNode method = (MethodNode) getEnclosingNodeOfType(variable, MethodNode.class, astVisitor);
+                getter = groovyGetter(owner, capitalized, method != null && method.isStatic(), astVisitor);
             }
             return getter;
         }, null);

@@ -1743,6 +1743,67 @@ class GroovyAnalyzerTest {
     }
   }
 
+  /**
+   * A read that Groovy answers through one of its extension getters, {@code l.indices} ({@code getIndices(Collection)}),
+   * shows it and goes to it, in dynamic, static, and type-checked code, on any receiver and through a bare name. The
+   * collection's getter wins over each element's member of the name, and a type's own property or getter wins over the
+   * extension getter. A Groovy class's {@code metaClass} is its own {@code getMetaClass()}, from {@code GroovyObject}.
+   */
+  @Test
+  void aReadThatGroovyAnswersWithAnExtensionGetterShowsIt() throws IOException {
+    String groovyObject = write("groovy/groovy/lang/GroovyObject.java", "package groovy.lang;\n\npublic interface GroovyObject {\n"
+        + "  MetaClass getMetaClass();\n}\n");
+    classSources.put("groovy.lang.GroovyObject", groovyObject);
+    String dgm = write("groovy/org/codehaus/groovy/runtime/DefaultGroovyMethods.java", "package org.codehaus.groovy.runtime;\n\n"
+        + "public class DefaultGroovyMethods {\n  public static MetaClass getMetaClass(Object obj) {}\n"
+        + "  public static IntRange getIndices(Collection self) {}\n}\n");
+    classSources.put("org.codehaus.groovy.runtime.DefaultGroovyMethods", dgm);
+    boolean groovy5 = !groovy.lang.GroovySystem.getVersion().matches("[234]\\..*");
+    String path = tmp.resolve("A.groovy").toString();
+    String type = "class A {\n  int plain\n  String indices\n  String properties\n  String metaPropertyValues\n  String text\n}\n";
+    String run = "    [metaClass, properties, l.indices, s.indices, arr.indices, l.properties, l.metaClass, l.metaPropertyValues,"
+        + " iter.empty, f.text, str.metaClass, a.metaClass, a.properties, l.empty, l.plain, l.indices.from]";
+    Map<String, String> expected = new java.util.LinkedHashMap<>();
+    expected.put("[metaClass", "public MetaClass getMetaClass()");
+    expected.put("metaClass, properties", groovy5 ? "public Map<String, Object> getProperties()" : "public Map getProperties()");
+    expected.put("l.indices", "public IntRange getIndices()");
+    expected.put("s.indices", "public IntRange getIndices()");
+    expected.put("arr.indices", "public <T> IntRange getIndices()");
+    expected.put("l.properties", groovy5 ? "public Map<String, Object> getProperties()" : "public Map getProperties()");
+    expected.put("l.metaClass", "public MetaClass getMetaClass()");
+    expected.put("l.metaPropertyValues", "public List<PropertyValue> getMetaPropertyValues()");
+    expected.put("iter.empty", "public boolean isEmpty()");
+    expected.put("f.text", "public String getText()");
+    expected.put("str.metaClass", "public MetaClass getMetaClass()");
+    expected.put("a.metaClass", "public MetaClass getMetaClass()");
+    expected.put("a.properties", "String properties @4");
+    expected.put("l.empty", "public boolean isEmpty()");
+    expected.put("l.plain", "int plain @2");
+    expected.put("from", "public Integer getFrom()");
+    Map<String, String> definitions = new java.util.LinkedHashMap<>();
+    definitions.put("[metaClass", groovyObject + ":3:12");
+    definitions.put("a.metaClass", groovyObject + ":3:12");
+    definitions.put("l.metaClass", dgm + ":3:26");
+    definitions.put("str.metaClass", dgm + ":3:26");
+    definitions.put("l.indices", dgm + ":4:25");
+    for (String mode : List.of("// dynamic", "@groovy.transform.CompileStatic", "@groovy.transform.TypeChecked")) {
+      String text = "// " + mode + "\n" + type + mode + "\nclass B {\n  def run(List<A> l, Set<A> s, A[] arr, Iterable<A> iter, File f,"
+          + " String str, A a) {\n" + run + "\n  }\n}\n";
+      assertEquals(List.of(), errors(compile(path, text)), mode);
+      assertEquals(expected, hoversWithDefinitions(path, 11, run, expected.keySet()), mode);
+      Map<String, String> found = new java.util.LinkedHashMap<>();
+      for (String needle : definitions.keySet()) {
+        found.put(needle, location(analyzer.definition(path, 11, run.indexOf(needle) + needle.length() - 1)));
+      }
+      // static code calls what the type checker chose for a bare name: DGM's getMetaClass(Object), which asks the object
+      Map<String, String> reached = new java.util.LinkedHashMap<>(definitions);
+      if (mode.contains("CompileStatic")) {
+        reached.put("[metaClass", dgm + ":3:26");
+      }
+      assertEquals(reached, found, mode);
+    }
+  }
+
   /** Hover at the last character of each needle in a line: its label, and the line of its definition in the file. */
   private Map<String, String> hoversWithDefinitions(String path, int line, String written, java.util.Collection<String> needles) {
     Map<String, String> found = new java.util.LinkedHashMap<>();
