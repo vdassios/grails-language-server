@@ -1844,6 +1844,99 @@ class GroovyAnalyzerTest {
   }
 
   /**
+   * A read on a Map reads a key in place of most of its members, as each Groovy version reads it at run time. From
+   * Groovy 5, a public getter (the class's own, inherited, static, {@code getMetaClass()}, or an extension getter) or a
+   * public field wins over the key, except for {@code class} and {@code empty}; a field that isn't public, or a getter
+   * that isn't public, reads the key. Groovy 2.5 to 4 read the key, except through {@code this} in the class: a field
+   * or property of the class, {@code metaClass}, and in static code a getter of the class. In a closure, a read through
+   * {@code this}, or of a bare instance member, reads as from outside the class, but static code on 2.5 and 3 reads
+   * the member.
+   */
+  @Test
+  void aReadOnAMapShowsTheMemberThatWinsOverTheKey() {
+    String version = groovy.lang.GroovySystem.getVersion();
+    boolean groovy25 = version.startsWith("2."), groovy5 = !version.matches("[234]\\..*");
+    String path = tmp.resolve("A.groovy").toString();
+    String inside = "    [this.only, only, this.prop, prop, this.priv, this.metaClass, this.hidden, this.empty, { -> this.only },"
+        + " { -> this.prop }, { -> this.priv }, { -> prop }, { -> priv }, { -> privg }, { -> this.sprop }, properties, { -> this.metaClass }]";
+    String outside = "    [m.prop, m.only, m.pub, m.priv, m.privg, m.prot, m.flag, m.sprop, m.sget, m.sfield, m.own, m.hidden, m.empty, m.class,"
+        + " m.metaClass, m.properties, m.missing, m2.sub, h.metaClass, h.properties, h.empty, h.class, h.missing]";
+    String properties = groovy5 ? "public Map<String, Object> getProperties()" : "public Map getProperties()";
+    for (String mode : List.of("// dynamic", "@groovy.transform.CompileStatic", "@groovy.transform.TypeChecked")) {
+      boolean compiled = mode.contains("CompileStatic");
+      String text = mode + "\nclass M extends HashMap<String, Object> {\n  String prop\n  String getOnly() { 'g' }\n  public String pub\n"
+          + "  private String priv\n  private String privg\n  String getPrivg() { 'g' }\n  protected String prot\n  boolean isFlag() { true }\n"
+          + "  static String sprop\n  static String getSget() { 's' }\n  public static String sfield\n  String own\n  String getOwn() { 'o' }\n"
+          + "  protected String getHidden() { 'h' }\n  def inner() {\n" + inside + "\n  }\n}\nclass M2 extends M { String sub }\n"
+          + mode + "\nclass B {\n  def run(M m, M2 m2, Map h) {\n" + outside + "\n  }\n}\n";
+      assertEquals(List.of(), errors(compile(path, text)), mode);
+      // Groovy 5 and later: the public getter or field; earlier, the key
+      Map<String, String> out = new java.util.LinkedHashMap<>();
+      out.put("[m.prop", groovy5 ? "String prop @2" : null);
+      out.put("m.only", groovy5 ? "String getOnly() @3" : null);
+      out.put("m.pub", groovy5 ? "public String pub @4" : null);
+      out.put("m.priv", null);
+      out.put("m.privg", groovy5 ? "String getPrivg() @7" : null);
+      out.put("m.prot", null);
+      out.put("m.flag", groovy5 ? "boolean isFlag() @9" : null);
+      out.put("m.sprop", groovy5 ? "static String sprop @10" : null);
+      out.put("m.sget", groovy5 ? "static String getSget() @11" : null);
+      out.put("m.sfield", groovy5 ? "public static String sfield @12" : null);
+      out.put("m.own", groovy5 ? compiled ? "String getOwn() @14" : "String own @13" : null);
+      out.put("m.hidden", null);
+      out.put("m.empty", null);
+      out.put("m.class", groovy25 && compiled ? "public final Class<?> getClass()" : null);
+      out.put("m.metaClass", groovy5 ? "public MetaClass getMetaClass()" : null);
+      out.put("m.properties", groovy5 ? properties : null);
+      out.put("m.missing", null);
+      out.put("m2.sub", groovy5 ? "String sub @20" : null);
+      out.put("h.metaClass", groovy5 ? "public MetaClass getMetaClass()" : null);
+      out.put("h.properties", groovy5 ? properties : null);
+      out.put("h.empty", null);
+      out.put("h.class", groovy25 && compiled ? "public final Class<?> getClass()" : null);
+      out.put("h.missing", null);
+      if (groovy25 && compiled) {
+        // issue 82: static code on Groovy 2.5 calls an extension getter on a Map parameter
+        List.of("m.metaClass", "m.properties", "h.metaClass", "h.properties").forEach(out::remove);
+      }
+      assertEquals(out, hoversWithDefinitions(path, 24, outside, out.keySet()), mode);
+      // through this in the class: its field or property, metaClass, and in static code before Groovy 5 a getter
+      Map<String, String> in = new java.util.LinkedHashMap<>();
+      boolean getters = groovy5 || compiled;
+      in.put("[this.only", getters ? "String getOnly() @3" : null);
+      in.put(", only", getters ? "String getOnly() @3" : null);
+      in.put("this.prop", "String prop @2");
+      in.put(", prop", "String prop @2");
+      in.put("this.priv", "private String priv @5");
+      in.put("this.metaClass", "public MetaClass getMetaClass()");
+      in.put("this.hidden", !groovy5 && compiled ? "protected String getHidden() @15" : null);
+      in.put("this.empty", !groovy5 && compiled ? "public boolean isEmpty()" : null);
+      // in a closure, as from outside, but static code on 2.5 to 4 reads through this, and on 2.5 a bare name too
+      in.put("{ -> this.only", getters ? "String getOnly() @3" : null);
+      in.put("{ -> this.prop", getters ? "String prop @2" : null);
+      in.put("{ -> this.priv", !groovy5 && compiled ? "private String priv @5" : null);
+      in.put("{ -> prop", groovy5 || groovy25 && compiled ? "String prop @2" : null);
+      in.put("{ -> priv", !groovy5 && groovy25 && compiled ? "private String priv @5" : null);
+      in.put("{ -> privg", groovy5 || groovy25 && compiled ? "String getPrivg() @7" : null);
+      in.put("{ -> this.sprop", "static String sprop @10");
+      in.put(", properties", getters ? properties : null);
+      in.put("{ -> this.metaClass", getters ? "public MetaClass getMetaClass()" : null);
+      if (groovy5 && !compiled) {
+        // issue 83: a bare getter name in dynamic code shows Object only
+        in.remove(", only");
+      }
+      assertEquals(in, hoversWithDefinitions(path, 17, inside, in.keySet()), mode);
+    }
+
+    // dynamic code: the getter's type, from Groovy 5
+    String chain = "class M extends HashMap<String, Object> {\n  String getOnly() { 'g' }\n}\nclass B {\n  def run(M m) {\n    m.only.trim()\n  }\n}\n";
+    compile(path, chain);
+    assertEquals(groovy5 ? "public String trim()" : null, hoversWithDefinitions(path, 5, "    m.only.trim()", List.of("trim")).get("trim"));
+    List<String> labels = labels(complete(path, chain.replace("m.only.trim()", "m.only.tr"), 5, 13));
+    assertEquals(groovy5, labels.contains("trim"), labels.toString());
+  }
+
+  /**
    * A read that Groovy answers through one of its extension getters, {@code l.indices} ({@code getIndices(Collection)}),
    * shows it and goes to it, in dynamic, static, and type-checked code, on any receiver and through a bare name. The
    * collection's getter wins over each element's member of the name, and a type's own property or getter wins over the

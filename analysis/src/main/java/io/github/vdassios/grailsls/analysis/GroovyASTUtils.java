@@ -225,6 +225,13 @@ public class GroovyASTUtils {
                 // an instance member named in a closure of a static method reads the Class object's getter, if any
                 return classObjectGetter(variableExpression.getName(), astVisitor);
             }
+            if ((accessedVariable instanceof FieldNode || accessedVariable instanceof PropertyNode)
+                    && (accessedVariable.getModifiers() & Opcodes.ACC_STATIC) == 0) {
+                ClassNode owner = (ClassNode) getEnclosingNodeOfType(variableExpression, ClassNode.class, astVisitor);
+                if (owner != null && members(() -> isMap(owner), false)) {
+                    return mapVariable(variableExpression, accessedVariable, astVisitor);
+                }
+            }
             PropertyNode held = accessedVariable instanceof FieldNode ? classFileProperty((FieldNode) accessedVariable) : null;
             if (held != null) {
                 return held;
@@ -237,6 +244,40 @@ public class GroovyASTUtils {
             return node;
         }
         return null;
+    }
+
+    /**
+     * The member a bare name of an instance field or property reaches in a Map class, or null where it reads the key,
+     * as each Groovy version reads it. Directly in a method it reads the member, but a name that only a getter answers
+     * binds to a property the class doesn't hold. In a closure, and for such a name, it reads as through {@code this}
+     * ({@link #mapMember}): from Groovy 5 a public member wins over the key, and a public getter over a field that isn't
+     * public. Groovy 2.5 to 4 read the key, but static code reads the member (in a closure on 2.5 only), or the getter
+     * of a field that has one. In a closure, a property's name binds to its field, and static code on Groovy 3 and 4
+     * leaves it unbound ({@link #getMemberOfDynamicVariable}).
+     */
+    private static ASTNode mapVariable(VariableExpression variable, Variable bound, ASTNodeVisitor astVisitor) {
+        ClassNode declaring = bound instanceof FieldNode ? ((FieldNode) bound).getDeclaringClass() : ((PropertyNode) bound).getDeclaringClass();
+        PropertyNode property = bound instanceof FieldNode ? members(() -> declaring.getProperty(bound.getName()), null) : null;
+        Variable accessed = property != null && property.getField() == bound ? property : bound;
+        boolean getterOnly = accessed instanceof PropertyNode && members(() -> declaring.getProperty(accessed.getName()) != accessed, false);
+        boolean closure = inClosure(variable, astVisitor);
+        if (!closure && !getterOnly) {
+            return (ASTNode) accessed;
+        }
+        MethodNode getter = members(() -> getter(declaring, MetaClassHelper.capitalize(accessed.getName()), false, astVisitor), null);
+        if (GROOVY >= 5) {
+            if (getterOnly) {
+                return getter != null && getter.isPublic() ? (ASTNode) accessed : null;
+            }
+            if (isPublic((ASTNode) accessed)) {
+                return (ASTNode) accessed;
+            }
+            return getter != null && getter.isPublic() ? getter : null;
+        }
+        if (!staticallyCompiled(variable, astVisitor) || closure && GROOVY >= 3) {
+            return null;
+        }
+        return accessed instanceof FieldNode && getter != null ? getter : (ASTNode) accessed;
     }
 
     /**
@@ -254,8 +295,22 @@ public class GroovyASTUtils {
         return memberOf(expression, readType(expression, receiver, astVisitor), astVisitor);
     }
 
-    /** The member a property read reaches on a type, by the rule of {@link #readMember}; null for a null type. */
+    /**
+     * The member a property read reaches on a type, by the rule of {@link #readMember}; null for a null type. On a Map,
+     * the member only where it wins over the key ({@link #mapMember}).
+     */
     private static ASTNode memberOf(PropertyExpression expression, ClassNode receiver, ASTNodeVisitor astVisitor) {
+        boolean map = receiver != null && !(expression.getObjectExpression() instanceof ClassExpression) && members(() -> isMap(receiver), false);
+        boolean closure = map && inClosure(expression, astVisitor);
+        ASTNode member = typeMember(expression, receiver, !closure, astVisitor);
+        return map ? mapMember(expression, member, closure, astVisitor) : member;
+    }
+
+    /**
+     * The member a property read reaches on a type, as on a type that is no Map. A read through {@code this} of a field
+     * its own class declares reads the field, when {@code own} holds.
+     */
+    private static ASTNode typeMember(PropertyExpression expression, ClassNode receiver, boolean own, ASTNodeVisitor astVisitor) {
         String name = expression.getProperty().getText();
         Expression object = expression.getObjectExpression();
         // a class name reaches the class's static members, then its Class object's getters ({@link #classObjectGetter})
@@ -272,7 +327,7 @@ public class GroovyASTUtils {
         if (held != null) {
             return held;
         }
-        if (field != null && object instanceof VariableExpression && ((VariableExpression) object).isThisExpression()
+        if (own && field != null && object instanceof VariableExpression && ((VariableExpression) object).isThisExpression()
                 && field.getDeclaringClass().equals(getEnclosingNodeOfType(expression, ClassNode.class, astVisitor))) {
             return field;
         }
@@ -286,6 +341,60 @@ public class GroovyASTUtils {
         // static code on Groovy 2.5 and 3 keeps the read and calls the type checker's target: P.metaClass, DGM's getMetaClass(Object)
         Object target = staticallyCompiled(expression, astVisitor) ? expression.getNodeMetaData(StaticTypesMarker.DIRECT_METHOD_CALL_TARGET) : null;
         return target instanceof MethodNode ? (MethodNode) target : classObjectGetter(name, astVisitor);
+    }
+
+    /**
+     * The member a read on a Map reaches, or null where it reads the key, as each Groovy version reads it. {@code class}
+     * and an attribute read {@code m.@name} keep the member ({@link #classGetter}). From Groovy 5, a public member wins
+     * over the key, except {@code empty}, and so does a field its own class reads through {@code this} outside a
+     * closure. Groovy 2.5 to 4 read the key, except through {@code this}: a static field or property of the class, and
+     * outside a closure its field, property, or {@code metaClass}; static code calls the getter, but no extension getter.
+     */
+    private static ASTNode mapMember(PropertyExpression expression, ASTNode member, boolean closure, ASTNodeVisitor astVisitor) {
+        String name = expression.getPropertyAsString();
+        if (member == null || "class".equals(name)) {
+            return member;
+        }
+        if (expression instanceof AttributeExpression) {
+            return member instanceof MethodNode ? null : member;
+        }
+        Expression object = expression.getObjectExpression();
+        boolean self = object instanceof VariableExpression && ((VariableExpression) object).isThisExpression();
+        if (GROOVY >= 5) {
+            if ("empty".equals(name)) {
+                return null;
+            }
+            if (self && !closure && member instanceof FieldNode
+                    && ((FieldNode) member).getDeclaringClass().equals(getEnclosingNodeOfType(expression, ClassNode.class, astVisitor))) {
+                return member;
+            }
+            return isPublic(member) ? member : null;
+        }
+        if (!self) {
+            return null;
+        }
+        if (member instanceof FieldNode && ((FieldNode) member).isStatic() || member instanceof PropertyNode && ((PropertyNode) member).isStatic()
+                || !closure && (member instanceof FieldNode || member instanceof PropertyNode || "metaClass".equals(name))) {
+            return member;
+        }
+        return staticallyCompiled(expression, astVisitor) && !(member instanceof ExtensionMethodNode) ? member : null;
+    }
+
+    /** Whether a field, property, or method is public. */
+    private static boolean isPublic(ASTNode member) {
+        return member instanceof FieldNode ? ((FieldNode) member).isPublic()
+                : member instanceof PropertyNode ? ((PropertyNode) member).isPublic() : member instanceof MethodNode && ((MethodNode) member).isPublic();
+    }
+
+    /** Whether a closure lies between a node and the method, field, or class around it. */
+    private static boolean inClosure(ASTNode node, ASTNodeVisitor astVisitor) {
+        for (ASTNode current = astVisitor.getParent(node); current != null && !(current instanceof MethodNode || current instanceof FieldNode
+                || current instanceof PropertyNode || current instanceof ClassNode); current = astVisitor.getParent(current)) {
+            if (current instanceof ClosureExpression) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -370,7 +479,7 @@ public class GroovyASTUtils {
 
     /**
      * The getter a property read calls on its receiver's type, or null: {@code getName} or {@code isName}, a static one
-     * through a class name, else one that Groovy adds ({@link #groovyGetter}). A Map reads a key instead.
+     * through a class name, else one that Groovy adds ({@link #groovyGetter}). On a Map, {@link #mapMember} decides.
      */
     private static MethodNode getter(PropertyExpression expression, ClassNode receiver, ASTNodeVisitor astVisitor) {
         String name = expression.getPropertyAsString();
@@ -380,11 +489,10 @@ public class GroovyASTUtils {
         if ("class".equals(name)) {
             return classGetter(expression, astVisitor);
         }
-        boolean statics = expression.getObjectExpression() instanceof ClassExpression;
-        // a class name is no Map: HashMap.name reads no key
-        if (receiver == null || !statics && isMap(receiver)) {
+        if (receiver == null) {
             return null;
         }
+        boolean statics = expression.getObjectExpression() instanceof ClassExpression;
         // getPlain for plain, getURL for URL, getaBC for aBC
         return getter(receiver, MetaClassHelper.capitalize(name), statics, astVisitor);
     }
@@ -448,7 +556,8 @@ public class GroovyASTUtils {
         if (!"class".equals(expression.getPropertyAsString())) {
             return null;
         }
-        Object target = expression.getNodeMetaData(StaticTypesMarker.DIRECT_METHOD_CALL_TARGET);
+        // the type checker marks a target on Groovy 2.5 in @TypeChecked code too, where a Map still reads the key
+        Object target = staticallyCompiled(expression, astVisitor) ? expression.getNodeMetaData(StaticTypesMarker.DIRECT_METHOD_CALL_TARGET) : null;
         if (target instanceof MethodNode) {
             return (MethodNode) target;
         }
@@ -637,15 +746,30 @@ public class GroovyASTUtils {
         return members(() -> {
             PropertyNode property = owner.getProperty(name);
             if (property != null && (!statics || property.isStatic())) {
-                return property;
+                return property.isStatic() || !isMap(owner) ? property : mapVariable(variable, property, astVisitor);
             }
             FieldNode field = owner.getField(name);
             if (field != null && (!statics || field.isStatic())) {
-                return field;
+                return field.isStatic() || !isMap(owner) ? field : mapVariable(variable, field, astVisitor);
             }
             MethodNode getter = getter(owner, MetaClassHelper.capitalize(name), statics, astVisitor);
+            if (getter != null && !statics && isMap(owner) && mapKey(name, getter, variable, astVisitor)) {
+                return null;
+            }
             return getter != null || !statics ? getter : classObjectGetter(name, astVisitor);
         }, null);
+    }
+
+    /**
+     * Whether a bare name in a Map class reads the key in place of the getter it names: from Groovy 5, for a getter
+     * that isn't public, and for {@code class} and {@code empty}; on Groovy 2.5 to 4, except in static code and for
+     * {@code metaClass}.
+     */
+    private static boolean mapKey(String name, MethodNode getter, VariableExpression variable, ASTNodeVisitor astVisitor) {
+        if (GROOVY >= 5) {
+            return !getter.isPublic() || "class".equals(name) || "empty".equals(name);
+        }
+        return !"metaClass".equals(name) && !staticallyCompiled(variable, astVisitor);
     }
 
     /**
