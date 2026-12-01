@@ -1689,6 +1689,60 @@ class GroovyAnalyzerTest {
     assertTrue(prefixed.contains("size"), prefixed.toString());
   }
 
+  /**
+   * A read or write through a collection or an array shows each element's member only where Groovy reaches it. Dynamic
+   * code reads each element's at run time, and throws on every write. The static type checker accepts a read or a write
+   * through a list only, and static code makes it a spread read; a compile error on the assignment's types (a list's
+   * {@code +=}, {@code ++}, or an {@code Object} property) still shows the member, as for {@code a.plain = 's'}.
+   * {@code @TypeChecked} code runs dynamically, so a list read reads each element's, a list write throws, and a read
+   * through a set or an array is a compile error.
+   */
+  @Test
+  void aReadOrWriteThroughACollectionShowsAMemberOnlyWhereGroovyReachesIt() {
+    String path = tmp.resolve("A.groovy").toString();
+    String type = "class A {\n  int plain\n  Object any\n}\n";
+    List<String> body = List.of("def r1 = l.plain", "def r2 = s.plain", "def r3 = arr.plain", "def r4 = { -> s.plain }",
+        "l.plain = 3", "s.plain = 3", "arr.plain = 3", "l?.plain = 3", "l.plain += 1", "l.plain++", "--l.plain",
+        "l.any = 3", "def w = { -> arr.plain = 3 }");
+    String plain = "int plain @1";
+    String any = "Object any @2";
+    Map<String, String> dynamic = new java.util.LinkedHashMap<>();
+    Map<String, String> statics = new java.util.LinkedHashMap<>();
+    Map<String, String> checked = new java.util.LinkedHashMap<>();
+    for (String line : body) {
+      boolean list = line.contains("l.") || line.contains("l?.");
+      boolean write = !line.startsWith("def r");
+      dynamic.put(line, write ? null : plain);
+      statics.put(line, !list ? null : line.contains("any") ? any : plain);
+      checked.put(line, list && !write ? plain : null);
+    }
+    // the class's annotation, the method's, and what each line shows there
+    List<List<Object>> modes = List.of(
+        List.of("", "", dynamic),
+        List.of("@groovy.transform.CompileStatic", "", statics),
+        List.of("@groovy.transform.TypeChecked", "", checked),
+        List.of("", "@groovy.transform.TypeChecked", checked),
+        List.of("@groovy.transform.CompileStatic", "@groovy.transform.CompileDynamic", dynamic),
+        List.of("@groovy.transform.TypeChecked", "@groovy.transform.TypeChecked(groovy.transform.TypeCheckingMode.SKIP)", dynamic));
+    for (List<Object> mode : modes) {
+      String text = type + mode.get(0) + "\nclass B {\n  " + mode.get(1) + "\n  def run(List<A> l, Set<A> s, A[] arr) {\n    "
+          + String.join("\n    ", body) + "\n  }\n}\n";
+      compile(path, text);
+      Map<String, String> found = new java.util.LinkedHashMap<>();
+      for (int i = 0; i < body.size(); i++) {
+        String line = body.get(i);
+        String name = line.contains(".any") ? ".any" : ".plain";
+        int column = 4 + line.indexOf(name) + name.length() - 1;
+        String hover = analyzer.hover(path, 8 + i, column);
+        Location definition = analyzer.definition(path, 8 + i, column);
+        String shown = hover == null ? null : hover.split("\n")[1];
+        boolean inFile = definition != null && definition.path.endsWith("A.groovy");
+        found.put(line, shown == null ? null : inFile ? shown + " @" + definition.range.startLine : shown);
+      }
+      assertEquals(mode.get(2), found, mode.get(0) + " " + mode.get(1));
+    }
+  }
+
   /** Hover at the last character of each needle in a line: its label, and the line of its definition in the file. */
   private Map<String, String> hoversWithDefinitions(String path, int line, String written, java.util.Collection<String> needles) {
     Map<String, String> found = new java.util.LinkedHashMap<>();

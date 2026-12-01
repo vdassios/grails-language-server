@@ -33,6 +33,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import org.codehaus.groovy.ast.ASTNode;
+import org.codehaus.groovy.ast.AnnotatedNode;
 import org.codehaus.groovy.ast.AnnotationNode;
 import org.codehaus.groovy.ast.ClassNode;
 import org.codehaus.groovy.ast.ConstructorNode;
@@ -56,6 +57,8 @@ import org.codehaus.groovy.ast.expr.ListExpression;
 import org.codehaus.groovy.ast.expr.MethodCall;
 import org.codehaus.groovy.ast.expr.MapExpression;
 import org.codehaus.groovy.ast.expr.MethodCallExpression;
+import org.codehaus.groovy.ast.expr.PostfixExpression;
+import org.codehaus.groovy.ast.expr.PrefixExpression;
 import org.codehaus.groovy.ast.expr.PropertyExpression;
 import org.codehaus.groovy.ast.expr.SpreadExpression;
 import org.codehaus.groovy.ast.expr.SpreadMapExpression;
@@ -64,6 +67,8 @@ import org.codehaus.groovy.ast.expr.TupleExpression;
 import org.codehaus.groovy.ast.expr.VariableExpression;
 import org.codehaus.groovy.ast.stmt.ExpressionStatement;
 import org.codehaus.groovy.runtime.MetaClassHelper;
+import org.codehaus.groovy.syntax.Types;
+import org.codehaus.groovy.transform.sc.StaticCompilationVisitor;
 import org.codehaus.groovy.transform.stc.ExtensionMethodNode;
 import org.codehaus.groovy.transform.stc.StaticTypeCheckingSupport;
 import org.codehaus.groovy.transform.stc.StaticTypeCheckingVisitor;
@@ -264,18 +269,59 @@ public class GroovyASTUtils {
      * The type whose member a property read reaches: its receiver's, or each element's when the receiver is a
      * collection or an array with no member of the name. Groovy reads {@code l.name} as {@code l*.name} then: at run time
      * in dynamic code, and static code makes it a spread read through a list. An array has its {@code length}, a Map is
-     * no collection, and {@code l.@name} reads no element's field.
+     * no collection, and {@code l.@name} reads no element's field. Dynamic code throws on a write through a collection
+     * ({@link #written}), and the type checker accepts a read through a list only ({@link #typeChecked}); static code
+     * marks a write through a list spread, so it reaches each element's member as a spread read.
      */
     private static ClassNode readType(PropertyExpression expression, ClassNode receiver, ASTNodeVisitor astVisitor) {
         String name = expression.getPropertyAsString();
         ClassNode collection = ClassHelper.make(java.util.Collection.class);
         if (receiver == null || expression.isSpreadSafe() || expression instanceof AttributeExpression
                 || (receiver.isArray() ? "length".equals(name) : !members(() -> receiver.equals(collection) || receiver.implementsInterface(collection), false))
-                || memberOf(expression, receiver, astVisitor) != null) {
+                || memberOf(expression, receiver, astVisitor) != null || written(expression, astVisitor)
+                || (!members(() -> receiver.equals(ClassHelper.LIST_TYPE) || receiver.implementsInterface(ClassHelper.LIST_TYPE), false)
+                        && typeChecked(expression, astVisitor))) {
             return receiver;
         }
         ClassNode element = elementType(receiver);
         return element != null ? element : receiver;
+    }
+
+    /** Whether an expression is what an assignment, {@code ++}, or {@code --} writes. */
+    private static boolean written(Expression expression, ASTNodeVisitor astVisitor) {
+        ASTNode parent = astVisitor.getParent(expression);
+        return parent instanceof BinaryExpression && ((BinaryExpression) parent).getLeftExpression() == expression
+                && Types.ofType(((BinaryExpression) parent).getOperation().getType(), Types.ASSIGNMENT_OPERATOR)
+                || parent instanceof PostfixExpression || parent instanceof PrefixExpression;
+    }
+
+    /**
+     * Whether the static type checker checks the code around a node: the method around it (or the class, for a field's
+     * initializer) is statically compiled, or the nearest {@code @TypeChecked} or {@code @CompileStatic} on it, its
+     * class, or what encloses them doesn't skip it. Only static compilation leaves a mark on the node.
+     */
+    static boolean typeChecked(ASTNode node, ASTNodeVisitor astVisitor) {
+        ASTNode current = node;
+        while (current != null && !(current instanceof MethodNode || current instanceof ClassNode)) {
+            current = astVisitor.getParent(current);
+        }
+        if (current == null || StaticCompilationVisitor.isStaticallyCompiled((AnnotatedNode) current)) {
+            return current != null;
+        }
+        for (AnnotatedNode scope = (AnnotatedNode) current; scope != null; scope = scope instanceof MethodNode ? ((MethodNode) scope).getDeclaringClass()
+                : ((ClassNode) scope).getEnclosingMethod() != null ? ((ClassNode) scope).getEnclosingMethod() : ((ClassNode) scope).getOuterClass()) {
+            for (AnnotationNode annotation : scope.getAnnotations()) {
+                String name = annotation.getClassNode().getNameWithoutPackage();
+                if (name.equals("CompileDynamic")) {
+                    return false;
+                }
+                if (GroovyAnalyzer.CHECKED.contains(name)) {
+                    Expression value = annotation.getMember("value");
+                    return value == null || !value.getText().endsWith("SKIP");
+                }
+            }
+        }
+        return false;
     }
 
     /**

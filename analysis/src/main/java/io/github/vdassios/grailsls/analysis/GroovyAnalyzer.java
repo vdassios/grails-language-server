@@ -380,7 +380,7 @@ public final class GroovyAnalyzer implements Analyzer {
   }
 
   /** The annotations that run the static type checker, by simple name. */
-  private static final Set<String> CHECKED =
+  static final Set<String> CHECKED =
       Set.of("CompileStatic", "GrailsCompileStatic", "TypeChecked", "GrailsTypeChecked");
 
   /**
