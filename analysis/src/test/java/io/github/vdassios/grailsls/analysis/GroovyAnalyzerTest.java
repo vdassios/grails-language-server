@@ -1858,7 +1858,8 @@ class GroovyAnalyzerTest {
     boolean groovy25 = version.startsWith("2."), groovy5 = !version.matches("[234]\\..*");
     String path = tmp.resolve("A.groovy").toString();
     String inside = "    [this.only, only, this.prop, prop, this.priv, this.metaClass, this.hidden, this.empty, { -> this.only },"
-        + " { -> this.prop }, { -> this.priv }, { -> prop }, { -> priv }, { -> privg }, { -> this.sprop }, properties, { -> this.metaClass }]";
+        + " { -> this.prop }, { -> this.priv }, { -> prop }, { -> priv }, { -> privg }, { -> this.sprop }, properties, { -> this.metaClass },"
+        + " { -> pub }, { -> prot }, { -> this.pub }, { -> only }, { -> this.own }, { -> own }, { -> sprop }]";
     String outside = "    [m.prop, m.only, m.pub, m.priv, m.privg, m.prot, m.flag, m.sprop, m.sget, m.sfield, m.own, m.hidden, m.empty, m.class,"
         + " m.metaClass, m.properties, m.missing, m2.sub, m2.prop, h.metaClass, h.properties, h.empty, h.class, h.missing]";
     String properties = groovy5 ? "public Map<String, Object> getProperties()" : "public Map getProperties()";
@@ -1922,9 +1923,23 @@ class GroovyAnalyzerTest {
       in.put("{ -> this.sprop", "static String sprop @10");
       in.put(", properties", getters ? properties : null);
       in.put("{ -> this.metaClass", getters ? "public MetaClass getMetaClass()" : null);
+      // a field that isn't a property's stays a bare name in static code on 2.5 too, which reads the key
+      in.put("{ -> pub", groovy5 ? "public String pub @4" : null);
+      in.put("{ -> prot", null);
+      in.put("{ -> this.pub", groovy5 || compiled ? "public String pub @4" : null);
+      in.put("{ -> only", groovy5 || groovy25 && compiled ? "String getOnly() @3" : null);
+      in.put("{ -> this.own", groovy5 && !compiled ? "String own @13" : groovy5 || compiled ? "String getOwn() @14" : null);
+      in.put("{ -> own", groovy5 && !compiled ? "String own @13" : groovy5 || groovy25 && compiled ? "String getOwn() @14" : null);
+      in.put("{ -> sprop", "static String sprop @10");
       if (groovy5 && !compiled) {
         // issue 83: a bare getter name in dynamic code shows Object only
         in.remove(", only");
+        in.remove("{ -> only");
+      }
+      if (groovy5 && compiled) {
+        // issue 84: static code in a closure on Groovy 5 and later calls the declared getter, and hover shows the property
+        in.remove("{ -> this.own");
+        in.remove("{ -> own");
       }
       assertEquals(in, hoversWithDefinitions(path, 17, inside, in.keySet()), mode);
     }

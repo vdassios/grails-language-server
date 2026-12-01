@@ -251,9 +251,10 @@ public class GroovyASTUtils {
      * as each Groovy version reads it. Directly in a method it reads the member, but a name that only a getter answers
      * binds to a property the class doesn't hold. In a closure, and for such a name, it reads as through {@code this}
      * ({@link #mapMember}): from Groovy 5 a public member wins over the key, and a public getter over a field that isn't
-     * public. Groovy 2.5 to 4 read the key, but static code reads the member (in a closure on 2.5 only), or the getter
-     * of a field that has one. In a closure, a property's name binds to its field, and static code on Groovy 3 and 4
-     * leaves it unbound ({@link #getMemberOfDynamicVariable}).
+     * public. Groovy 2.5 to 4 read the key, but static code reads the member (in a closure on 2.5 only, and there not
+     * for a public or protected field, which stays a bare name), or the getter of a field that has one. In a closure, a
+     * property's name binds to its field, and static code on Groovy 3 and 4 leaves it unbound
+     * ({@link #getMemberOfDynamicVariable}).
      */
     private static ASTNode mapVariable(VariableExpression variable, Variable bound, ASTNodeVisitor astVisitor) {
         ClassNode declaring = bound instanceof FieldNode ? ((FieldNode) bound).getDeclaringClass() : ((PropertyNode) bound).getDeclaringClass();
@@ -274,7 +275,7 @@ public class GroovyASTUtils {
             }
             return getter != null && getter.isPublic() ? getter : null;
         }
-        if (!staticallyCompiled(variable, astVisitor) || closure && GROOVY >= 3) {
+        if (!staticallyCompiled(variable, astVisitor) || closure && (GROOVY >= 3 || accessed instanceof FieldNode && !((FieldNode) accessed).isPrivate())) {
             return null;
         }
         return accessed instanceof FieldNode && getter != null ? getter : (ASTNode) accessed;
@@ -349,6 +350,7 @@ public class GroovyASTUtils {
      * over the key, except {@code empty}, and so does a field its own class reads through {@code this} outside a
      * closure. Groovy 2.5 to 4 read the key, except through {@code this}: a static field or property of the class, and
      * outside a closure its field, property, or {@code metaClass}; static code calls the getter, but no extension getter.
+     * In a closure, static code calls a property's declared getter.
      */
     private static ASTNode mapMember(PropertyExpression expression, ASTNode member, boolean closure, ASTNodeVisitor astVisitor) {
         String name = expression.getPropertyAsString();
@@ -357,6 +359,11 @@ public class GroovyASTUtils {
         }
         if (expression instanceof AttributeExpression) {
             return member instanceof MethodNode ? null : member;
+        }
+        if (closure && member instanceof PropertyNode && !((PropertyNode) member).isStatic() && staticallyCompiled(expression, astVisitor)) {
+            PropertyNode property = (PropertyNode) member;
+            MethodNode getter = members(() -> getter(property.getDeclaringClass(), MetaClassHelper.capitalize(name), false, astVisitor), null);
+            member = getter != null ? getter : member;
         }
         Expression object = expression.getObjectExpression();
         boolean self = object instanceof VariableExpression && ((VariableExpression) object).isThisExpression();
@@ -377,7 +384,10 @@ public class GroovyASTUtils {
                 || !closure && (member instanceof FieldNode || member instanceof PropertyNode || "metaClass".equals(name))) {
             return member;
         }
-        return staticallyCompiled(expression, astVisitor) && !(member instanceof ExtensionMethodNode) ? member : null;
+        if (!staticallyCompiled(expression, astVisitor) || member instanceof ExtensionMethodNode) {
+            return null;
+        }
+        return member;
     }
 
     /**
@@ -769,14 +779,14 @@ public class GroovyASTUtils {
 
     /**
      * Whether a bare name in a Map class reads the key in place of the getter it names: from Groovy 5, for a getter
-     * that isn't public, and for {@code class} and {@code empty}; on Groovy 2.5 to 4, except in static code and for
-     * {@code metaClass}.
+     * that isn't public, and for {@code class} and {@code empty}; on Groovy 2.5 to 4, except for {@code metaClass} and in
+     * static code (on 3 and 4 not in a closure).
      */
     private static boolean mapKey(String name, MethodNode getter, VariableExpression variable, ASTNodeVisitor astVisitor) {
         if (GROOVY >= 5) {
             return !getter.isPublic() || "class".equals(name) || "empty".equals(name);
         }
-        return !"metaClass".equals(name) && !staticallyCompiled(variable, astVisitor);
+        return !"metaClass".equals(name) && (!staticallyCompiled(variable, astVisitor) || GROOVY >= 3 && inClosure(variable, astVisitor));
     }
 
     /**
