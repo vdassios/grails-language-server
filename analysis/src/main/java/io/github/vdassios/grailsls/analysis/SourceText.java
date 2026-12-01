@@ -47,6 +47,10 @@ final class SourceText {
 
   private static final Set<String> NOT_BEFORE_A_DECLARATION = Set.of("new", "return", "throw", "else", "case", "assert", "in", "instanceof");
 
+  /** The modifiers, which come before a declaration's type, in any order: Groovy's {@code def} and {@code var} too. */
+  private static final Set<String> MODIFIERS = Set.of("public", "protected", "private", "static", "final", "abstract", "transient", "volatile",
+      "synchronized", "native", "strictfp", "default", "sealed", "non-sealed", "def", "var");
+
   private final String text;
   /** The text with comments and literals blanked: same offsets. */
   private final String code;
@@ -286,7 +290,10 @@ final class SourceText {
     return -1;
   }
 
-  /** The documentation comment that ends before a declaration's name with only its annotations, modifiers and type between. */
+  /**
+   * The documentation comment that ends before a declaration's name with only its annotations, modifiers and type (or
+   * the keyword that declares a class) between, on lines of their own or not.
+   */
   private String comment(int name) {
     int[] last = null;
     for (int[] comment : comments) {
@@ -298,13 +305,33 @@ final class SourceText {
     if (last == null) {
       return null;
     }
-    // another declaration in between (an earlier enum constant, a field) makes it that one's comment
+    // another declaration in between (an earlier enum constant, a field) makes it that one's comment: an end or an
+    // initializer, or (Groovy ends a declaration at its line's end) a second name after a type, or a modifier after it
     int angles = 0;
+    boolean typed = false;
     for (int i = last[1]; i < name; i++) {
       char c = code.charAt(i);
       angles += c == '<' ? 1 : c == '>' && angles > 0 ? -1 : 0;
-      if ((c == ';' || c == '{' || c == '}' || (c == ',' && angles == 0)) && parens[i] == parens[name]) {
+      if (parens[i] != parens[name]) {
+        continue;
+      }
+      if (c == ';' || c == '{' || c == '}' || c == '=' || (c == ',' && angles == 0)) {
         return null;
+      }
+      if (c == '@' || angles == 0 && Character.isJavaIdentifierStart(c)) {
+        // a word, or an annotation's name, with its package
+        int end = i + 1;
+        while (end < name && (Character.isJavaIdentifierPart(code.charAt(end)) || code.charAt(end) == '.')) {
+          end++;
+        }
+        end += code.startsWith("non-sealed", i) ? "-sealed".length() : 0;
+        if (c != '@') {
+          if (typed) {
+            return null;
+          }
+          typed = !MODIFIERS.contains(code.substring(i, end));
+        }
+        i = end - 1;
       }
     }
     return text.substring(last[0], last[1]);

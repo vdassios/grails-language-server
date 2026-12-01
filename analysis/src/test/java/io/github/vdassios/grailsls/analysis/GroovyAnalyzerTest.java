@@ -1660,6 +1660,41 @@ class GroovyAnalyzerTest {
   }
 
   /**
+   * A declaration without a doc comment, after one with a comment and no {@code ;} between: hover shows no
+   * documentation, on Groovy 2.5 (which attaches none, so every doc comes from the source text) and later (where the
+   * source text is read for a node the parser attached none to). The documented ones keep theirs.
+   */
+  @Test
+  void anUndocumentedDeclarationShowsNoEarlierDocumentation() {
+    String path = tmp.resolve("A.groovy").toString();
+    String run = "    [a.plain, a.nodoc, a.getNodoc(), a.counted, a.run(), new A(1), A.ONE, A.TWO, a.annotated]";
+    Map<String, String> expected = new java.util.LinkedHashMap<>();
+    expected.put("a.plain", "The plain value.");
+    expected.put("a.nodoc", null);
+    expected.put("a.getNodoc", null);
+    expected.put("a.counted", null);
+    expected.put("a.run", null);
+    expected.put("new A", null);
+    expected.put("A.ONE", "The first.");
+    expected.put("A.TWO", null);
+    expected.put("a.annotated", "Annotated.");
+    for (String mode : List.of("// dynamic", "@groovy.transform.CompileStatic")) {
+      String text = mode + "\nclass A {\n  /** The first. */\n  static final int ONE = 1\n  static final int TWO = 2\n  /** The plain value. */\n"
+          + "  int plain\n  String nodoc\n  /** The count. */\n  int count = 1\n  int counted\n  /** The label. */\n  String label\n"
+          + "  def run() { 1 }\n  /** The size. */\n  int size\n  A(int n) {}\n  /** Annotated. */\n  @Deprecated\n  public\n  String annotated\n}\n"
+          + mode + "\nclass B {\n  def run(A a) {\n" + run + "\n  }\n}\n";
+      assertEquals(List.of(), errors(compile(path, text)), mode);
+      Map<String, String> found = new java.util.LinkedHashMap<>();
+      for (String needle : expected.keySet()) {
+        String hover = analyzer.hover(path, 25, run.indexOf(needle) + needle.length() - 1);
+        int rule = hover == null ? -1 : hover.indexOf("---\n\n");
+        found.put(needle, hover == null ? "no hover" : rule < 0 ? null : hover.substring(rule + 5));
+      }
+      assertEquals(expected, found, mode);
+    }
+  }
+
+  /**
    * Groovy 2.5 parses {@code this} to one shared node, also used by the {@code previous()} and {@code next()} it
    * generates for every enum (and, in a Grails controller, by every implicit-this call in an action). Its parent in
    * the node lookup is wherever it was visited last: here the enum after the class.
