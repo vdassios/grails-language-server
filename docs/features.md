@@ -275,6 +275,8 @@ A call of a getter or setter that Groovy generates, such as `book.getTitle()`, s
 
 A spread read, such as `books*.title` for a `List<Book>`, shows what `book.title` shows for each element, and completion after `books*.` offers `Book`'s members. A read without the star, `books.title`, shows the same, because Groovy reads each element's property when the list has no member of that name. A member of the list, such as `books.empty`, shows the list's.
 
+A write without the star, such as `books.title = 'x'`, shows nothing in code without the type checker, because Groovy throws there at run time. In `@CompileStatic` code it shows the element's property, because the type checker makes a write through a list a spread write. The type checker accepts a read through a list only, so in checked code `bookSet.title` and `bookArray.title` show nothing. `@TypeChecked` code runs without static compilation, so a write through a list shows nothing there too.
+
 ### Constructors
 
 Hover on a constructor call of a class from a jar or the JDK, such as `new File(path)`, shows the constructor that the call reaches, with its doc comment. Go to definition takes you to that constructor in the source. A constructor that the source doesn't write, such as Java's default constructor, takes you to the class.
