@@ -2129,7 +2129,10 @@ class GroovyAnalyzerTest {
     assertEquals(expected, found);
   }
 
-  /** After a class of the jars or the JDK, its public nested classes; the others no code outside its package may import. */
+  /**
+   * After a class of the jars or the JDK, its public nested classes anywhere; in a file of its own package also the
+   * package-private and protected ones, as {@code groovyc} accepts those imports, and never a private one.
+   */
   @Test
   void importCompletionOffersThePublicNestedClassesOfAJarsClass() {
     jarClasses.put("java.util", List.of("java.util.Collections", "java.util.Map"));
@@ -2152,6 +2155,28 @@ class GroovyAnalyzerTest {
     assertEquals(List.of("java.lang.ProcessBuilder.Redirect.Type"), labels(complete(path, "package app\nimport java.lang.ProcessBuilder.Redirect.Ty" + rest, 1, 43)));
     assertEquals(List.of(), labels(complete(path, "package app\nimport java.util.Map.Entry." + rest, 1, 27)), "Map.Entry has no nested class");
     assertEquals(List.of(), labels(complete(path, "package app\nimport java.util.Map.Lost." + rest, 1, 26)), "no nested class of the jars");
+
+    // in the class's own package: package-private nested classes too, not private ones
+    for (String mode : List.of("", "@groovy.transform.CompileStatic\n")) {
+      String same = tmp.resolve("src/java/util/Same.groovy").toString();
+      String sameRest = "\n" + mode + "class Same {}\n";
+      compile(same, "package java.util" + sameRest);
+      List<String> ofCollections = labels(complete(same, "package java.util\nimport java.util.Collections." + sameRest, 1, 29));
+      assertTrue(ofCollections.contains("java.util.Collections.UnmodifiableCollection"), mode + "package-private: " + ofCollections);
+      assertTrue(ofCollections.contains("java.util.Collections.AsLIFOQueue"), mode + "package-private: " + ofCollections);
+      assertFalse(ofCollections.contains("java.util.Collections.UnmodifiableMap"), mode + "private: " + ofCollections);
+      assertFalse(ofCollections.contains("java.util.Collections.EmptyList"), mode + "private: " + ofCollections);
+      assertEquals(List.of("java.util.Collections.UnmodifiableCollection"),
+          labels(complete(same, "package java.util\nimport java.util.Collections.UnmodifiableC" + sameRest, 1, 45)), mode + "typed");
+
+      String lang = tmp.resolve("src/java/lang/Same.groovy").toString();
+      String langRest = "\n" + mode + "class Same {}\n";
+      compile(lang, "package java.lang" + langRest);
+      List<String> ofProcessBuilder = labels(complete(lang, "package java.lang\nimport java.lang.ProcessBuilder." + langRest, 1, 36));
+      assertTrue(ofProcessBuilder.contains("java.lang.ProcessBuilder.Redirect"), mode + "public: " + ofProcessBuilder);
+      assertTrue(ofProcessBuilder.contains("java.lang.ProcessBuilder.RedirectPipeImpl"), mode + "package-private: " + ofProcessBuilder);
+      assertTrue(ofProcessBuilder.contains("java.lang.ProcessBuilder.NullOutputStream"), mode + "package-private: " + ofProcessBuilder);
+    }
   }
 
   /**

@@ -35,7 +35,7 @@ From the Grails VS Code extension. Domain, GORM, and controller members are read
 | Values of `view: "`, `controller: "`, and `action: "` | Supported | Views include folders. Actions come from the named controller, or else the current one. |
 | Classes that are not imported yet | Supported | Project classes only, nested classes included. A class that isn't public is offered only in its own package. Adds the import: see [Imports](#imports). |
 | Nested classes after a class name and a dot: `Map.Entry`, `new Anova.AnovaResult()` | Supported | Offered with the class's statics. In a type, such as a declaration's or after `new`, only nested classes. |
-| `import` and `import static` statements | Supported | Packages, classes, and static members from the project, its jars, and the JDK. Nested classes of the project, and the public nested classes of a jar or JDK class once you type the class and a dot, such as `java.util.Map.` or `java.lang.Thread.Builder.`. A class that isn't public, and the classes nested in it, are offered only in files of its own package. |
+| `import` and `import static` statements | Supported | Packages, classes, and static members from the project, its jars, and the JDK. Nested classes of the project, and the nested classes of a jar or JDK class once you type the class and a dot, such as `java.util.Map.` or `java.lang.Thread.Builder.`: the public ones anywhere, and in a file of the class's own package also ones that aren't public, as `groovyc` accepts those imports. A class that isn't public, and the classes nested in it, are offered only in files of its own package. |
 | Keys inside `mapping` blocks | Not supported | |
 | `addTo*` and `removeFrom*` | Not supported | GORM resolves them at run time. |
 
