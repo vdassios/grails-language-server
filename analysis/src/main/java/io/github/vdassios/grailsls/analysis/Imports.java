@@ -29,7 +29,8 @@ import io.github.vdassios.grailsls.api.Symbol;
  * class as source writes it ({@code import p.Outer.In}), as Groovy imports it. Each item replaces the whole name typed,
  * with its qualified name. On a static import naming a class the compile resolved, the class's static members instead
  * ({@link Completions#staticMembers}). A class only files of its package may import, of the project
- * ({@link Symbol#packageOnly}) or of the jars and the JDK ({@link PublicClasses}), is offered only there.
+ * ({@link Symbol#packageOnly}) or of the jars and the JDK ({@link PublicClasses}), is offered only there, and so is a
+ * nested class of a jar or the JDK that is not public.
  */
 final class Imports {
   /** {@code import a.b.C}, {@code import static a.b.C.m}: the line up to the position. */
@@ -70,9 +71,11 @@ final class Imports {
 
   /**
    * Packages and classes continuing the name, replacing it from its start to the position. After a class of the jars
-   * or the JDK, its public nested classes, loaded through {@code loader} (the compile's, or null for none). A class
-   * that is not public, of the project ({@link Symbol#packageOnly}) or of the jars and the JDK ({@code publicClasses}),
-   * only in a file of its package, {@code filePackage} (null for the default package).
+   * or the JDK, its nested classes that this file may import, loaded through {@code loader} (the compile's, or null
+   * for none): the public ones anywhere, and in a file of the class's package also the package-private and protected
+   * ones, as {@code groovyc} accepts those imports. A class that is not public, of the project
+   * ({@link Symbol#packageOnly}) or of the jars and the JDK ({@code publicClasses}), only in a file of its package,
+   * {@code filePackage} (null for the default package).
    */
   CompletionList names(SourceLookup lookup, ClassLoader loader, PublicClasses publicClasses, String filePackage, int line, int column) {
     String parent = qualifier();
@@ -129,10 +132,12 @@ final class Imports {
   }
 
   /**
-   * The public nested classes of a class of the jars or the JDK ({@code java.util.Map.Entry} of {@code java.util.Map}),
-   * as Java code anywhere may name them: of a public top-level class, or of a public nested class at any depth
-   * ({@code java.lang.ProcessBuilder.Redirect.Type}); in a file of the class's package ({@code filePackage}), also of a
-   * top-level class that is not public. None when the name is no such class.
+   * The nested classes of a class of the jars or the JDK that this file may import
+   * ({@code java.util.Map.Entry} of {@code java.util.Map}): the public ones of a public top-level class, or of a public
+   * nested class at any depth ({@code java.lang.ProcessBuilder.Redirect.Type}), as Java code anywhere may name them;
+   * in a file of the class's package ({@code filePackage}), also the package-private and protected ones, and those of a
+   * top-level class that is not public, as {@code groovyc} accepts the import. Private nested classes are left out: only
+   * code inside their top-level class reaches them. None when the name is no such class.
    */
   private static List<Class<?>> nestedClasses(SourceLookup lookup, ClassLoader loader, String filePackage, String className) {
     List<Class<?>> nested = new ArrayList<>();
@@ -142,14 +147,21 @@ final class Imports {
     }
     try {
       Class<?> outer = Class.forName(binary, false, loader);
+      boolean samePackage = outer.getPackageName().equals(filePackage);
       for (Class<?> enclosing = outer; enclosing != null; enclosing = enclosing.getDeclaringClass()) {
-        boolean importable = Modifier.isPublic(enclosing.getModifiers()) || enclosing.getDeclaringClass() == null && enclosing.getPackageName().equals(filePackage);
+        // a public class anywhere; in its own package a non-public top-level, or a non-private nested one
+        boolean importable = Modifier.isPublic(enclosing.getModifiers())
+            || samePackage && (enclosing.getDeclaringClass() == null || !Modifier.isPrivate(enclosing.getModifiers()));
         if (!importable) {
           return nested;
         }
       }
       for (Class<?> declared : outer.getDeclaredClasses()) {
-        if (Modifier.isPublic(declared.getModifiers()) && !declared.isSynthetic()) {
+        if (declared.isSynthetic()) {
+          continue;
+        }
+        int modifiers = declared.getModifiers();
+        if (Modifier.isPublic(modifiers) || samePackage && !Modifier.isPrivate(modifiers)) {
           nested.add(declared);
         }
       }
