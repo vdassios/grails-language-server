@@ -82,12 +82,15 @@ public class GroovydocUtils {
 	/** Markdown for the HTML of one line of a documentation comment. */
 	public static String reformatLine(String line) {
 		// remove all attributes (including namespaced)
-		line = line.replaceAll("<(\\w+)(?:\\s+\\w+(?::\\w+)?=(\"|\')[^\"\']*\\2)*\\s*(\\/{0,1})>", "<$1$3>");
+		line = line.replaceAll("<(\\w+)(?:\\s+[\\w-]+(?::\\w+)?=(\"|\')[^\"\']*\\2)*\\s*(\\/{0,1})>", "<$1$3>");
 		line = line.replaceAll("<pre>", "\n\n```\n");
 		line = line.replaceAll("</pre>", "\n```\n");
 		line = line.replaceAll("</?(em|i)>", "_");
 		line = line.replaceAll("</?(strong|b)>", "**");
 		line = line.replaceAll("</?code>", "`");
+		line = line.replaceAll("(?i)<sup>([a-z0-9]+)</sup>", "^$1");
+		line = line.replaceAll("(?i)<sup>", "^(").replaceAll("(?i)</sup>", ")");
+		line = line.replaceAll("(?i)<sub>", "[").replaceAll("(?i)</sub>", "]");
 		line = line.replaceAll("<hr ?\\/>", "\n\n---\n\n");
 		line = line.replaceAll("<(p|ul|ol|dl|li|dt|table|tr|div|blockquote)>", "\n\n");
 

@@ -38,6 +38,14 @@ class JavadocTest {
   }
 
   @Test
+  void superscriptsAndSubscriptsKeepTheirMeaning() {
+    assertEquals("2^31-1", Javadoc.markdown("/** 2<sup>31</sup>-1 */"));
+    assertEquals("x[1] + x[2]", Javadoc.markdown("/** x<sub>1</sub> + x<sub>2</sub> */"));
+    assertEquals("2^(n+1)-1", Javadoc.markdown("/** 2<sup>n+1</sup>-1 */"));
+    assertEquals("x[1]^2", Javadoc.markdown("/** x<sub data-id='i'>1</sub><sup data-id='j'>2</sup> */"));
+  }
+
+  @Test
   void aOneLineCommentAndAnEmptyOne() {
     assertEquals("Says hello.", Javadoc.markdown("/** Says hello. */"));
     assertNull(Javadoc.markdown("/**\n * @return nothing\n */"));
